@@ -16,6 +16,18 @@
         <kbd>WASD</kbd> or <kbd>↑↓←→</kbd> Move · <kbd>E</kbd> or <kbd>Enter</kbd> Interact ·
         <kbd>Esc</kbd> Close dialog
       </p>
+      <div id="touch-controls" role="group" aria-label="Touch controls" hidden>
+        <div class="direction-pad" role="group" aria-label="Movement and dialog selection">
+          <button type="button" data-direction="up" aria-label="Up">↑</button>
+          <button type="button" data-direction="left" aria-label="Left">←</button>
+          <button type="button" data-direction="down" aria-label="Down">↓</button>
+          <button type="button" data-direction="right" aria-label="Right">→</button>
+        </div>
+        <div class="touch-actions">
+          <button type="button" data-action="interact">Interact</button>
+          <button type="button" data-action="back">Back</button>
+        </div>
+      </div>
       <p id="load-error" role="alert" hidden>
         Nuzlike could not load. Reload the page to try again.
       </p>

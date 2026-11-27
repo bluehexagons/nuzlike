@@ -462,12 +462,18 @@ let player_actions = map<(p: Player, t: number) => void>({
     cell?.entity?.interact?.()
   },
 })
-let dMap: { [prop: string]: [number, number] } = {
+const dMap = {
   up: [0, -1],
   left: [-1, 0],
   down: [0, 1],
   right: [1, 0],
+} as const
+type Direction = keyof typeof dMap
+
+function isDirection(action: string | undefined): action is Direction {
+  return action !== undefined && Object.hasOwn(dMap, action)
 }
+
 class Player implements Entity {
   sprites: Sprite[] = []
   paint = false
@@ -480,13 +486,14 @@ class Player implements Entity {
   w: number = 1
   h: number = 1
   sprite = 'rowan'
-  facing = 'down'
+  facing: Direction = 'down'
   turned = false
   moving = false
   cell: Cell | null = null
   cutoff = 0
   lastSprite = ''
-  queueTurn = ''
+  queueTurn: Direction | null = null
+  queuedTouchStep: Direction | null = null
   step = false
   constructor(x: number, y: number) {
     this.x = this.cx = this.dx = x
@@ -505,7 +512,7 @@ class Player implements Entity {
       cell.refresh()
     }
   }
-  movePress(direction: string) {
+  movePress(direction: Direction) {
     if (this.moving) {
       return
     }
@@ -513,17 +520,19 @@ class Player implements Entity {
     this.facing = direction
     this.setSprite(this.sprite + '_' + this.facing)
   }
-  move(direction: string, t: number) {
+  move(direction: Direction, t: number, immediate = false) {
     if (this.moving) {
-      this.queueTurn = direction
+      if (immediate) {
+        this.queuedTouchStep = direction
+      } else {
+        this.queueTurn = direction
+      }
       return
     }
-    if (this.turned) {
-      if (t - (held.get(direction) || t) < 100) {
-        return
-      }
-      this.turned = false
+    if (!immediate && this.turned && t - (held.get(direction) ?? t) < 100) {
+      return
     }
+    this.turned = false
     this.dx = this.x + dMap[direction][0]
     this.dy = this.y + dMap[direction][1]
     let dest = area.cellAt(this.dx, this.dy)
@@ -552,9 +561,14 @@ class Player implements Entity {
     this.moving = true
   }
   tick = (t: number) => {
-    this.queueTurn = ''
-    for (let i = 0; i < actions.length; i++) {
-      player_actions.get(actions[i])?.(this, t)
+    this.queueTurn = null
+    for (const action of actions) {
+      if (action.endsWith(':step')) {
+        const direction = action.slice(0, -5)
+        if (isDirection(direction)) this.move(direction, t, true)
+      } else {
+        player_actions.get(action)?.(this, t)
+      }
     }
     if (this.moving && this.sprites[0].progress(t) >= (this.step ? 1 : 0.5)) {
       this.x = this.cx = this.dx
@@ -562,16 +576,15 @@ class Player implements Entity {
       this.moving = false
 
       playSfx('step')
-      if (this.queueTurn) {
-        if (this.sprites[0].progress(t) === 1) {
-          this.sprites[0].reset(t)
-        }
-        this.move(this.queueTurn, t)
+      const nextDirection = this.queuedTouchStep ?? this.queueTurn
+      const immediate = this.queuedTouchStep !== null
+      this.queuedTouchStep = null
+      if (this.sprites[0].progress(t) === 1) {
+        this.sprites[0].reset(t)
+      }
+      if (nextDirection) {
+        this.move(nextDirection, t, immediate)
         return
-      } else {
-        if (this.sprites[0].progress(t) === 1) {
-          this.sprites[0].reset(t)
-        }
       }
       if (this.paint) {
         const cell = required(area.cellAt(this.x, this.y), 'player cell')
@@ -684,12 +697,12 @@ let camera = {
   y: 9,
   width: 21,
   height: 14,
-  follow: null as Entity | null,
+  follow: null as Player | null,
 }
 
 let actions: string[] = []
-let held = new Map<string, number>()
-const pressedDirections = new Map<string, string>()
+const held = new Map<Direction, number>()
+const pressedDirections = new Map<string, Direction>()
 let bindings = map<string>({
   w: 'up',
   a: 'left',
@@ -846,14 +859,14 @@ function startRenderer() {
         actions.splice(0, i + 1)
         return
       } else if (!animating && choice !== null) {
-        if (actions[i] === 'up:down') {
+        if (actions[i] === 'up:down' || actions[i] === 'up:step') {
           selected--
           if (selected < 0) {
             selected = choice.length + selected
           }
           paintSelect()
           playSfx('move')
-        } else if (actions[i] === 'down:down') {
+        } else if (actions[i] === 'down:down' || actions[i] === 'down:step') {
           selected = (selected + 1) % choice.length
           paintSelect()
           playSfx('move')
@@ -1176,6 +1189,7 @@ let init = () => {
   area.cells.forEach((cell) => cell.init())
   area.init()
   startRenderer()
+  initTouchControls()
   addEventListener('keydown', keyDown)
   addEventListener('keyup', keyUp)
   addEventListener('blur', clearInput)
@@ -1206,16 +1220,13 @@ let handlers = map<() => void>({
 })
 function keyDown(e: KeyboardEvent) {
   if (e.ctrlKey || e.altKey || e.metaKey) return
+  if (e.target instanceof HTMLButtonElement && (e.key === 'Enter' || e.key === ' ')) return
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key
   const name = bindings.get(k)
   if (name) {
     e.preventDefault()
     if (e.repeat) return
-    if (Object.hasOwn(dMap, name)) {
-      pressedDirections.set(k, name)
-      held.delete(name)
-      held.set(name, now)
-    }
+    if (isDirection(name)) holdDirection(k, name)
     actions.push(name + ':down')
     handlers.get(name)?.()
   }
@@ -1226,17 +1237,59 @@ function keyDown(e: KeyboardEvent) {
   }
 }
 function keyUp(e: KeyboardEvent) {
-  const key = e.key.length === 1 ? e.key.toLowerCase() : e.key
+  releaseDirection(e.key.length === 1 ? e.key.toLowerCase() : e.key)
+}
+
+function holdDirection(key: string, direction: Direction) {
+  pressedDirections.set(key, direction)
+  // Map order gives the most recently pressed direction priority.
+  held.delete(direction)
+  held.set(direction, now)
+}
+
+function releaseDirection(key: string) {
   const direction = pressedDirections.get(key)
   pressedDirections.delete(key)
   if (direction && !Array.from(pressedDirections.values()).includes(direction)) {
     held.delete(direction)
   }
 }
+
+function initTouchControls() {
+  const controls = required(
+    document.querySelector<HTMLElement>('#touch-controls'),
+    'touch controls',
+  )
+  for (const button of controls.querySelectorAll<HTMLButtonElement>('button')) {
+    const direction = button.dataset.direction
+    if (isDirection(direction)) {
+      button.addEventListener('pointerdown', (event) => {
+        if (event.button !== 0) return
+        button.setPointerCapture(event.pointerId)
+        holdDirection(`pointer-${event.pointerId}`, direction)
+        actions.push(direction + ':step')
+      })
+      for (const eventName of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
+        button.addEventListener(eventName, (event) => {
+          releaseDirection(`pointer-${event.pointerId}`)
+        })
+      }
+      button.addEventListener('click', (event) => {
+        // Native keyboard and assistive activation has no pointer press.
+        if (event.detail === 0) actions.push(direction + ':step')
+      })
+    } else {
+      button.addEventListener('click', () => actions.push(button.dataset.action + ':down'))
+    }
+  }
+  controls.hidden = false
+}
+
 function clearInput() {
   pressedDirections.clear()
   held.clear()
   actions.length = 0
+  if (camera.follow) camera.follow.queuedTouchStep = null
 }
 loadSprites()
   .then(init)

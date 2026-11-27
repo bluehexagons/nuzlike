@@ -9,6 +9,7 @@ Nuzlike started in 2016 as a monster-catching game with permadeath and became a 
 - **WASD** and the arrow keys move. **W**, **S**, **↑**, and **↓** select dialog choices.
 - **E** or **Enter** interacts and advances dialog.
 - **Esc** or **Backspace** dismisses dialog.
+- On touchscreens, tap a direction for one step or hold it to keep moving. Use **Interact** to advance or confirm dialog and **Back** to dismiss it.
 
 ## Development
 
