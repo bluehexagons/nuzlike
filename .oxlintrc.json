@@ -6,5 +6,5 @@
   "env": {
     "browser": true
   },
-  "ignorePatterns": ["dist/**", "prototype/**"]
+  "ignorePatterns": ["prototype/**"]
 }

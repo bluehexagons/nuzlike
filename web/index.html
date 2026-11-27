@@ -8,8 +8,18 @@
     <link rel="stylesheet" href="/game.css" />
   </head>
   <body>
-    <canvas aria-label="Nuzlike game map">Nuzlike requires Canvas 2D support.</canvas>
-    <p id="load-error" role="alert" hidden>Nuzlike could not load. Reload the page to try again.</p>
+    <main>
+      <canvas aria-label="Nuzlike game map" aria-describedby="controls"
+        >Nuzlike requires Canvas 2D support.</canvas
+      >
+      <p id="controls">
+        <kbd>WASD</kbd> or <kbd>↑↓←→</kbd> Move · <kbd>E</kbd> or <kbd>Enter</kbd> Interact ·
+        <kbd>Esc</kbd> Close dialog
+      </p>
+      <p id="load-error" role="alert" hidden>
+        Nuzlike could not load. Reload the page to try again.
+      </p>
+    </main>
     <script type="module" src="/main.ts"></script>
   </body>
 </html>

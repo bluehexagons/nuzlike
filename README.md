@@ -2,11 +2,11 @@
 
 Nuzlike started in 2016 as a monster-catching game with permadeath and became a Canvas 2D tech demo. Explore a randomly generated map, talk to objects, and cut small trees to clear a path. The renderer uses layered sprites and selectively redraws changed tiles.
 
-[Play the original GitHub Pages demo](https://bluehexagons.github.io/nuzlike/dist/index.html).
+[Play Nuzlike on GitHub Pages](https://bluehexagons.github.io/nuzlike/).
 
 ## Controls
 
-- **WASD** moves. **W** and **S** select dialog choices.
+- **WASD** and the arrow keys move. **W**, **S**, **↑**, and **↓** select dialog choices.
 - **E** or **Enter** interacts and advances dialog.
 - **Esc** or **Backspace** dismisses dialog.
 
@@ -20,15 +20,16 @@ Use Node.js 24 or 26 and npm.
 - `npm run format` applies Oxfmt.
 - `npm run build` writes a static build to `artifacts/generated/web/`. Run `npm run preview` to serve it locally.
 
-The Vite entry point is `web/index.html` with game code in `web/main.ts`. It uses the original artwork and sound from the GitHub Pages snapshot in `dist/`. The standalone Bash interpreter, monster and engine experiments, and old design notes are in `prototype/`.
+The Vite entry point is `web/index.html` with game code in `web/main.ts`. The standalone Bash interpreter, monster and engine experiments, and old design notes are in `prototype/`.
 
 ### Basaltwater LAN preview
 
 After `npm ci`, run `basaltwater-web preview start nuzlike --project .` to serve the Vite development build through the managed HTTPS gateway. Vite picks up source edits automatically. If dependencies or the saved server need a restart, run `basaltwater-web preview restart nuzlike --wait 60`. Look up the LAN address with `basaltwater-web preview url nuzlike` and open it to verify the running demo. LAN clients need to trust the Basaltwater CA shown by `basaltwater-web ca`.
 
+## GitHub Pages
+
+GitHub Actions runs the checks on pull requests to `main`. Pushes to `main` build and deploy the generated site. The repository's Pages source is **GitHub Actions**, and the workflow can also be run manually from the Actions tab. The previous `/dist/index.html` link redirects to the current demo.
+
 ## Artwork
 
-- [Hyptosis tiles](https://opengameart.org/content/lots-of-hyptosis-tiles-organized)
-- [Stella by Wind astella](https://opengameart.org/content/stella)
-- [Rich by Wind astella](https://opengameart.org/content/rick)
-- [Toen's Medieval Strategy Sprite Pack](https://opengameart.org/content/toens-medieval-strategy-sprite-pack-v10-16x16)
+The SVGs in `web/art/` come from Figure Game Prototype and are dedicated to the public domain under **CC0 1.0 Universal**. The [artwork notice](web/public/artwork-license.txt) lists the source revision and files. `web/sfx/` holds the existing sound effects.

@@ -14,11 +14,11 @@ function required<T>(value: T | null | undefined, description: string): T {
 const sounds = new Map<string, HTMLAudioElement>(
   (
     [
-      ['step', new URL('../dist/sfx/step.ogg', import.meta.url), 0.3],
-      ['back', new URL('../dist/sfx/back.wav', import.meta.url), 0.7],
-      ['move', new URL('../dist/sfx/move.wav', import.meta.url), 0.7],
-      ['pick', new URL('../dist/sfx/pick.wav', import.meta.url), 0.7],
-      ['blab', new URL('../dist/sfx/blab.wav', import.meta.url), 0.7],
+      ['step', new URL('./sfx/step.ogg', import.meta.url), 0.3],
+      ['back', new URL('./sfx/back.wav', import.meta.url), 0.7],
+      ['move', new URL('./sfx/move.wav', import.meta.url), 0.7],
+      ['pick', new URL('./sfx/pick.wav', import.meta.url), 0.7],
+      ['blab', new URL('./sfx/blab.wav', import.meta.url), 0.7],
     ] as const
   ).map(([name, url, volume]) => {
     const audio = new Audio(url.href)
@@ -36,23 +36,31 @@ function playSfx(name: string) {
   }
 }
 
-const imageUrls = {
-  sheet: new URL('../dist/img/medstrat.png', import.meta.url),
-  tiles: new URL('../dist/img/hyptosis_tiles.png', import.meta.url),
-  gal: new URL('../dist/img/gal.png', import.meta.url),
-  guy: new URL('../dist/img/guy.png', import.meta.url),
+const artUrls = {
+  grass: new URL('./art/grass.svg', import.meta.url),
+  forest: new URL('./art/forest_floor.svg', import.meta.url),
+  cairn: new URL('./art/cairn.svg', import.meta.url),
+  rock: new URL('./art/heights_rock.svg', import.meta.url),
+  oak: new URL('./art/oak_tree.svg', import.meta.url),
+  fen: new URL('./art/fen_tree.svg', import.meta.url),
+  rowan: new URL('./art/rowan_motion.svg', import.meta.url),
+  moth: new URL('./art/forest_mothwisp_motion.svg', import.meta.url),
 }
-const images = new Map<string, HTMLImageElement>()
 
-async function loadImages() {
-  await Promise.all(
-    Object.entries(imageUrls).map(async ([name, url]) => {
-      const image = new Image()
-      image.src = url.href
-      await image.decode()
-      images.set(name, image)
-    }),
-  )
+async function loadArt(url: URL) {
+  const image = new Image()
+  image.src = url.href
+  try {
+    await image.decode()
+  } catch (cause) {
+    throw new Error(`Could not load artwork from ${url.pathname}`, { cause })
+  }
+  // Rasterize at the asset's pixel grid before scaling or cutting sheet frames.
+  const source = document.createElement('canvas')
+  source.width = image.naturalWidth
+  source.height = image.naturalHeight
+  required(source.getContext('2d'), 'artwork canvas context').drawImage(image, 0, 0)
+  return source
 }
 
 interface Frame {
@@ -138,107 +146,100 @@ function makeSprite(name: string, start: number): Sprite {
   return sprite
 }
 
-class Sheet {
-  constructor(
-    readonly cellSize: number,
-    readonly width: number,
-    readonly name: string,
-    readonly sprites: string[],
-  ) {}
-
-  init() {
-    const source = required(images.get(this.name), `image "${this.name}"`)
-    let offset = 0
-    for (const [index, definition] of this.sprites.entries()) {
-      const [spec, timing] = definition.split(',')
-      const [name, ...args] = spec.split(' ')
-      const durations = timing?.split(' ').map(Number)
-      const position =
-        args.length >= 2 ? Number(args[1]) * this.width + Number(args[0]) : index + offset
-      const frameCount = args.length === 1 ? Number(args[0]) : Number(args[2] ?? 0)
-      if (args.length === 1) {
-        offset += frameCount - 1
-      }
-      const sprite = new Sprite(name)
-      if (frameCount > 0) {
-        sprite.animated = true
-        sprite.frames = Array.from({ length: frameCount }, (_, frame) => ({
-          image: this.drawFrame(source, position + frame),
-          duration: durations?.[frame] ?? 333,
-        }))
-      }
-      sprite.image = sprite.frames?.[0].image ?? this.drawFrame(source, position)
-      sprite.init()
-      spriteTemplates.set(name, sprite)
-    }
+function drawArt(
+  source: HTMLCanvasElement,
+  {
+    x = 0,
+    y = 0,
+    width = source.width,
+    height = source.height,
+    offsetY = 0,
+    scale = 1,
+    flip = false,
+  } = {},
+) {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = tileSize
+  const ctx = required(canvas.getContext('2d'), 'sprite canvas context')
+  const pixelScale = (tileSize * scale) / Math.max(width, height)
+  const drawWidth = Math.round(width * pixelScale)
+  const drawHeight = Math.round(height * pixelScale)
+  ctx.imageSmoothingEnabled = false
+  if (flip) {
+    ctx.translate(tileSize, 0)
+    ctx.scale(-1, 1)
   }
-
-  private drawFrame(source: HTMLImageElement, position: number) {
-    const canvas = document.createElement('canvas')
-    canvas.width = canvas.height = tileSize
-    const ctx = required(canvas.getContext('2d'), '2D canvas context')
-    ctx.imageSmoothingEnabled = false
-    ctx.drawImage(
-      source,
-      (position % this.width) * this.cellSize,
-      Math.floor(position / this.width) * this.cellSize,
-      this.cellSize,
-      this.cellSize,
-      0,
-      0,
-      tileSize,
-      tileSize,
-    )
-    return canvas
-  }
+  ctx.drawImage(
+    source,
+    x,
+    y,
+    width,
+    height,
+    Math.floor((tileSize - drawWidth) / 2),
+    Math.round((tileSize - drawHeight) / 2 + tileSize * offsetY),
+    drawWidth,
+    drawHeight,
+  )
+  return canvas
 }
 
-// sprite list can have one of two formats:
-// 'name animationFrames?' or 'name x y animationFrames?'
-let sheets = map<Sheet>({
-  sheet: new Sheet(16, 7, 'sheet', [
-    'trees 4 0',
-    'water 0 24',
-    'water2 0 24 4',
-    'windmill 3 23 4,500 500 500 500',
-    'treetest 4 0 3',
-    'crate 6 5',
-    'rubble 6 30',
-    'fire 0 33 2',
-  ]),
-  tiles: new Sheet(32, 24, 'tiles', [
-    'grass',
-    'blank 2 1',
-    'rough 5 1',
-    'tree 8 0',
-    'rock 10 6',
-    'tallshrub_top 11 8',
-    'tallshrub_bottom 11 9',
-    'smallplant 14 9',
-    'palm_top 15 8',
-    'palm_bottom 15 9',
-  ]),
-  guy: new Sheet(64, 4, 'guy', [
-    'guy_w_down 4,50 150 100 150',
-    'guy_w_left 4,50 150 100 150',
-    'guy_w_right 4,50 150 100 150',
-    'guy_w_up 4,50 150 100 150',
-    'guy_down 0 0,150 150 150 150',
-    'guy_left 0 1,150 150 150 150',
-    'guy_right 0 2,150 150 150 150',
-    'guy_up 0 3,150 150 150 150',
-  ]),
-  gal: new Sheet(64, 4, 'gal', [
-    'gal_w_down 4,50 150 100 150',
-    'gal_w_left 4,50 150 100 150',
-    'gal_w_right 4,50 150 100 150',
-    'gal_w_up 4,50 150 100 150',
-    'gal_down 0 0,150 150 150 150',
-    'gal_left 0 1,150 150 150 150',
-    'gal_right 0 2,150 150 150 150',
-    'gal_up 0 3,150 150 150 150',
-  ]),
-})
+function registerSprite(name: string, image: HTMLCanvasElement, frames?: Frame[]) {
+  const sprite = new Sprite(name)
+  sprite.image = image
+  if (frames) {
+    sprite.frames = frames
+    sprite.animated = true
+    sprite.init()
+  }
+  spriteTemplates.set(name, sprite)
+}
+
+async function loadSprites() {
+  const [grass, forest, cairn, rock, oak, fen, rowan, moth] = await Promise.all([
+    loadArt(artUrls.grass),
+    loadArt(artUrls.forest),
+    loadArt(artUrls.cairn),
+    loadArt(artUrls.rock),
+    loadArt(artUrls.oak),
+    loadArt(artUrls.fen),
+    loadArt(artUrls.rowan),
+    loadArt(artUrls.moth),
+  ])
+  registerSprite('grass', drawArt(grass))
+  registerSprite('forest', drawArt(forest))
+  registerSprite('cairn', drawArt(cairn, { scale: 0.7 }))
+  registerSprite('rock', drawArt(rock, { scale: 0.85 }))
+  registerSprite('tree', drawArt(oak, { scale: 0.85 }))
+  // The crown is drawn on the tile above the trunk so it can cover the player.
+  registerSprite('canopy', drawArt(fen, { height: 32, offsetY: 0.25 }))
+  registerSprite('trunk', drawArt(fen, { y: 32, height: 32, offsetY: -0.25 }))
+
+  const directions = [
+    { name: 'down', row: 0, flip: false },
+    { name: 'right', row: 1, flip: false },
+    { name: 'left', row: 1, flip: true },
+    { name: 'up', row: 2, flip: false },
+  ]
+  for (const { name, row, flip } of directions) {
+    const poses = [0, 1, 2].map((column) =>
+      drawArt(rowan, { x: column * 24, y: row * 32, width: 24, height: 32, flip }),
+    )
+    const walk = [
+      { image: poses[0], duration: 60 },
+      { image: poses[1], duration: 165 },
+      { image: poses[0], duration: 60 },
+      { image: poses[2], duration: 165 },
+    ]
+    registerSprite(`rowan_${name}`, poses[0])
+    registerSprite(`rowan_w_${name}`, poses[0], walk)
+  }
+
+  const mothFrames = [0, 1].map((column) => ({
+    image: drawArt(moth, { x: column * 32, width: 32, scale: 0.8 }),
+    duration: column === 0 ? 850 : 180,
+  }))
+  registerSprite('moth', mothFrames[0].image, mothFrames)
+}
 
 let drawSprite = (t: number, ctx: CanvasRenderingContext2D, sprite: Sprite[]) => {
   for (let i = 0; i < sprite.length; i++) {
@@ -381,7 +382,7 @@ class Cell {
       this.bgAnim.animate(t)
       this.bg = this.bgAnim.image
     }
-    if (this.ctx === null && this.fgSprites.length > 0) {
+    if (this.ctx === null && (this.fgSprites.length > 0 || this.olSprites.length > 0)) {
       this.img = document.createElement('canvas')
       this.img.width = tileSize
       this.img.height = tileSize
@@ -394,7 +395,7 @@ class Cell {
       this.ctx.drawImage(this.bg, 0, 0, 1, 1)
       drawSprite(t, this.ctx, this.fgSprites)
       drawSprite(t, this.ctx, this.olSprites)
-    } else if (this.bgAnim !== null) {
+    } else {
       this.img = this.bg
     }
     this.refresh()
@@ -412,21 +413,7 @@ class Cell {
       this.bg = getBG(this.bgSprites)
     }
 
-    this.refresh()
-
-    if (this.fgSprites.length === 0) {
-      this.img = this.bg
-      return
-    }
-    this.img = document.createElement('canvas')
-    this.img.width = tileSize
-    this.img.height = tileSize
-    let ctx = required(this.img.getContext('2d'), '2D canvas context')
-    this.ctx = ctx
-    ctx.imageSmoothingEnabled = false
-    ctx.scale(tileSize, tileSize)
-    ctx.drawImage(this.bg, 0, 0, 1, 1)
-    drawSprite(now, ctx, this.fgSprites)
+    this.update(now)
   }
 }
 
@@ -492,7 +479,7 @@ class Player implements Entity {
   dy: number
   w: number = 1
   h: number = 1
-  sprite = 'gal'
+  sprite = 'rowan'
   facing = 'down'
   turned = false
   moving = false
@@ -613,8 +600,7 @@ class Player implements Entity {
     const cell = required(area.cellAt(this.x, this.y), 'player cell')
     this.cell = cell
     this.cutoff = this.cell.fgSprites.length
-    this.sprites = [makeSprite(this.sprite + '_' + this.facing, now)]
-    cell.fgSprites.push(...this.sprites)
+    this.setSprite(this.sprite + '_' + this.facing)
   }
 }
 
@@ -703,11 +689,16 @@ let camera = {
 
 let actions: string[] = []
 let held = new Map<string, number>()
+const pressedDirections = new Map<string, string>()
 let bindings = map<string>({
   w: 'up',
   a: 'left',
   s: 'down',
   d: 'right',
+  ArrowUp: 'up',
+  ArrowLeft: 'left',
+  ArrowDown: 'down',
+  ArrowRight: 'right',
   e: 'interact',
   Enter: 'interact',
   Backspace: 'back',
@@ -1145,54 +1136,44 @@ function startRenderer() {
 }
 
 let init = () => {
-  for (const s of sheets.values()) {
-    s.init()
-  }
-  area = new Area([makeSprite('grass', now), makeSprite('rock', now)])
+  const grass = makeSprite('grass', now)
+  const forest = makeSprite('forest', now)
+  area = new Area([forest])
   area.width = 21
   area.height = 14
   const spawnIndex = spawn.y * area.width + spawn.x
   for (let i = 0; i < area.width * area.height; i++) {
-    let bg = [] as Sprite[]
-    let fg = [] as Sprite[]
-    let cell = new Cell(bg, fg)
-    // Keep the starting tile and at least one way out clear.
-    const canBlock = i !== spawnIndex && i !== spawnIndex + 1
     const terrain = Math.random()
-    if (terrain < 0.4) {
-      bg.push(makeSprite('blank', now))
-    } else if (terrain < 0.46) {
-      bg.push(makeSprite('rough', now))
-    } else if (terrain < 0.514) {
-      bg.push(makeSprite('smallplant', now))
-    } else if (canBlock && i >= area.width && terrain < 0.5626) {
-      let s = makeSprite('tallshrub_top', now)
-      area.cells[i - area.width].olSprites.push(s)
-      area.cells[i - area.width].bgSprites.push(s)
-      bg.push(makeSprite('tallshrub_bottom', now))
+    const cell = new Cell([terrain < 0.4 ? forest : grass], [])
+    // Keep the starting tile and the first step to the east clear.
+    const canBlock = i !== spawnIndex && i !== spawnIndex + 1
+    const firstTree = i === spawnIndex + area.width
+    if (firstTree) {
+      cell.entity = new CuttableTree(cell)
+    } else if (terrain >= 0.4 && terrain < 0.46) {
+      cell.bgSprites.push(makeSprite('cairn', now))
+    } else if (canBlock && i >= area.width && terrain < 0.5626 && terrain >= 0.514) {
+      const canopy = makeSprite('canopy', now)
+      const north = area.cells[i - area.width]
+      north.olSprites.push(canopy)
+      cell.bgSprites.push(makeSprite('trunk', now))
       cell.passable = false
-    } else if (canBlock && i >= area.width && terrain < 0.60634) {
-      let s = makeSprite('palm_top', now)
-      area.cells[i - area.width].bgSprites.push(s)
-      area.cells[i - area.width].olSprites.push(s)
-
-      bg.push(makeSprite('palm_bottom', now))
+    } else if (canBlock && terrain >= 0.5626 && terrain < 0.60634) {
+      cell.bgSprites.push(makeSprite('rock', now))
       cell.passable = false
-    } else {
-      bg.push(makeSprite('grass', now))
     }
     if (canBlock && cell.passable) {
       if (Math.random() < 0.08) {
         cell.entity = new CuttableTree(cell)
       } else if (Math.random() < 0.01) {
-        bg.push(makeSprite('windmill', now))
+        cell.bgSprites.push(makeSprite('moth', now))
         cell.passable = false
-        cell.entity = new Billboard('This is a... windmill?')
+        cell.entity = new Billboard('A moth is resting here. Its wings twitch as you approach.')
       }
     }
     area.cells.push(cell)
   }
-  area.cells.forEach((c) => c.init()) // doing this here in case I clean up the test area a bit after first generation
+  area.cells.forEach((cell) => cell.init())
   area.init()
   startRenderer()
   addEventListener('keydown', keyDown)
@@ -1230,7 +1211,11 @@ function keyDown(e: KeyboardEvent) {
   if (name) {
     e.preventDefault()
     if (e.repeat) return
-    if (Object.hasOwn(dMap, name)) held.set(name, now)
+    if (Object.hasOwn(dMap, name)) {
+      pressedDirections.set(k, name)
+      held.delete(name)
+      held.set(name, now)
+    }
     actions.push(name + ':down')
     handlers.get(name)?.()
   }
@@ -1242,14 +1227,18 @@ function keyDown(e: KeyboardEvent) {
 }
 function keyUp(e: KeyboardEvent) {
   const key = e.key.length === 1 ? e.key.toLowerCase() : e.key
-  const name = bindings.get(key)
-  if (name) held.delete(name)
+  const direction = pressedDirections.get(key)
+  pressedDirections.delete(key)
+  if (direction && !Array.from(pressedDirections.values()).includes(direction)) {
+    held.delete(direction)
+  }
 }
 function clearInput() {
+  pressedDirections.clear()
   held.clear()
   actions.length = 0
 }
-loadImages()
+loadSprites()
   .then(init)
   .catch((error: unknown) => {
     console.error('Nuzlike could not start', error)

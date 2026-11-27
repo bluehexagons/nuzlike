@@ -8,13 +8,25 @@ body {
   font-family: system-ui, sans-serif;
 }
 
+main {
+  display: grid;
+  justify-items: center;
+}
+
 canvas {
   display: block;
-  width: min(100vw, 150dvh, 1008px);
+  width: min(100vw, max(0px, calc((100dvh - 4rem) * 1.5)), 1008px);
   height: auto;
   image-rendering: pixelated;
 }
 
-body:has(#load-error:not([hidden])) canvas {
+#controls {
+  margin: 0.65rem 0.75rem;
+  text-align: center;
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
+main:has(#load-error:not([hidden])) :is(canvas, #controls) {
   display: none;
 }

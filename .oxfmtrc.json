@@ -4,5 +4,5 @@
   "semi": false,
   "trailingComma": "all",
   "sortPackageJson": false,
-  "ignorePatterns": ["dist/**", "prototype/**"]
+  "ignorePatterns": ["prototype/**"]
 }
