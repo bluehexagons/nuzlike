@@ -1,14 +1,12 @@
 {
-    "compilerOptions": {
-        "noImplicitAny": true,
-        "removeComments": false,
-        "preserveConstEnums": true,
-        "out": "./dist/main.js",
-        "sourceMap": true,
-        "newLine": "LF",
-        "target": "es2015"
-    },
-    "files": [
-        "main.ts"
-    ]
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "noEmit": true,
+    "types": ["node", "vite/client"],
+    "lib": ["ES2022", "DOM", "ESNext.Disposable"],
+    "strict": true
+  },
+  "include": ["web/main.ts", "vite.config.ts"]
 }

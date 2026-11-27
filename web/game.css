@@ -1,0 +1,20 @@
+body {
+  margin: 0;
+  min-height: 100dvh;
+  display: grid;
+  place-content: center;
+  background: #151913;
+  color: #f2f4ef;
+  font-family: system-ui, sans-serif;
+}
+
+canvas {
+  display: block;
+  width: min(100vw, 150dvh, 1008px);
+  height: auto;
+  image-rendering: pixelated;
+}
+
+body:has(#load-error:not([hidden])) canvas {
+  display: none;
+}
