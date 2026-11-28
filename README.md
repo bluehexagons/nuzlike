@@ -29,7 +29,7 @@ After `npm ci`, run `basaltwater-web preview start nuzlike --project .` to serve
 
 ## GitHub Pages
 
-GitHub Actions runs the checks on pull requests to `main`. Pushes to `main` build and deploy the generated site. The repository's Pages source is **GitHub Actions**, and the workflow can also be run manually from the Actions tab. The previous `/dist/index.html` link redirects to the current demo.
+Pushes to `main` run the checks, build the site, and deploy to GitHub Pages. Maintainers can also run the workflow manually from the Actions tab. Contributors can run `npm run check` locally before opening a pull request. The previous `/dist/index.html` link redirects to the current demo.
 
 ## Artwork
 
