@@ -7,14 +7,18 @@ https://creativecommons.org/publicdomain/zero/1.0/legalcode
 Source revision: d0910cf2e1788791d3c4d62b6f8f169bea202008
 Source repository: https://github.com/bluehexagons/figure-game-prototype
 
-game/world/art/cairn.svg
 game/world/art/fen_tree.svg
 game/world/art/forest_floor.svg
 game/world/art/grass.svg
 game/world/art/heights_rock.svg
 game/world/art/oak_tree.svg
+game/world/art/hut.svg
 game/world/art/rowan_motion.svg
+game/figures/art/forest_budmole_motion.svg
 game/figures/art/forest_mothwisp_motion.svg
+game/figures/art/forest_rillfin_motion.svg
+game/figures/art/starter_cinderkit_motion.svg
+game/figures/art/starter_fernlet_motion.svg
 
 This dedication applies to the listed artwork. The project's source code and
 sound effects are outside the dedication.

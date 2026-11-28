@@ -39,13 +39,50 @@ function playSfx(name: string) {
 const artUrls = {
   grass: new URL('./art/grass.svg', import.meta.url),
   forest: new URL('./art/forest_floor.svg', import.meta.url),
-  cairn: new URL('./art/cairn.svg', import.meta.url),
   rock: new URL('./art/heights_rock.svg', import.meta.url),
   oak: new URL('./art/oak_tree.svg', import.meta.url),
   fen: new URL('./art/fen_tree.svg', import.meta.url),
   rowan: new URL('./art/rowan_motion.svg', import.meta.url),
-  moth: new URL('./art/forest_mothwisp_motion.svg', import.meta.url),
+  hut: new URL('./art/hut.svg', import.meta.url),
 }
+
+const figureEncounters = [
+  {
+    sprite: 'budmole',
+    art: new URL('./art/forest_budmole_motion.svg', import.meta.url),
+    x: 3,
+    y: 6,
+    text: 'A Budmole pokes its leaf-shaped ears out of the soil.',
+  },
+  {
+    sprite: 'mothwisp',
+    art: new URL('./art/forest_mothwisp_motion.svg', import.meta.url),
+    x: 8,
+    y: 4,
+    text: 'The Mothwisp rests with its wings folded. They twitch as you approach.',
+  },
+  {
+    sprite: 'fernlet',
+    art: new URL('./art/starter_fernlet_motion.svg', import.meta.url),
+    x: 13,
+    y: 4,
+    text: 'A Fernlet unfurls its leaves in a sunny patch.',
+  },
+  {
+    sprite: 'cinderkit',
+    art: new URL('./art/starter_cinderkit_motion.svg', import.meta.url),
+    x: 17,
+    y: 6,
+    text: 'A Cinderkit is warming a patch of ground. It watches you without getting up.',
+  },
+  {
+    sprite: 'rillfin',
+    art: new URL('./art/forest_rillfin_motion.svg', import.meta.url),
+    x: 10,
+    y: 9,
+    text: 'A Rillfin flicks its tail. Flecks of light catch on its scales.',
+  },
+]
 
 async function loadArt(url: URL) {
   const image = new Image()
@@ -155,6 +192,7 @@ function drawArt(
     height = source.height,
     offsetY = 0,
     scale = 1,
+    heightScale = 1,
     flip = false,
   } = {},
 ) {
@@ -163,7 +201,7 @@ function drawArt(
   const ctx = required(canvas.getContext('2d'), 'sprite canvas context')
   const pixelScale = (tileSize * scale) / Math.max(width, height)
   const drawWidth = Math.round(width * pixelScale)
-  const drawHeight = Math.round(height * pixelScale)
+  const drawHeight = Math.round(height * pixelScale * heightScale)
   ctx.imageSmoothingEnabled = false
   if (flip) {
     ctx.translate(tileSize, 0)
@@ -195,24 +233,51 @@ function registerSprite(name: string, image: HTMLCanvasElement, frames?: Frame[]
 }
 
 async function loadSprites() {
-  const [grass, forest, cairn, rock, oak, fen, rowan, moth] = await Promise.all([
+  const [grass, forest, rock, oak, fen, rowan, hut, figureSheets] = await Promise.all([
     loadArt(artUrls.grass),
     loadArt(artUrls.forest),
-    loadArt(artUrls.cairn),
     loadArt(artUrls.rock),
     loadArt(artUrls.oak),
     loadArt(artUrls.fen),
     loadArt(artUrls.rowan),
-    loadArt(artUrls.moth),
+    loadArt(artUrls.hut),
+    Promise.all(figureEncounters.map((figure) => loadArt(figure.art))),
   ])
+  const clearing = drawArt(grass, { width: 1, height: 1 })
+  const rough = drawArt(forest)
+  const roughContext = required(rough.getContext('2d'), 'rough ground canvas context')
+  const roughPixels = roughContext.getImageData(0, 0, tileSize, tileSize)
+  const forestBase = roughPixels.data.slice(0, 4)
+  const clearingContext = required(clearing.getContext('2d'), 'clearing canvas context')
+  const clearingBase = clearingContext.getImageData(0, 0, 1, 1).data
+  // Keep the forest fleck pattern and let the clearing color continue beneath it.
+  for (let offset = 0; offset < roughPixels.data.length; offset += 4) {
+    const isBackground = roughPixels.data[offset] === forestBase[0]
+    roughPixels.data.set(isBackground ? clearingBase : forestBase, offset)
+  }
+  roughContext.putImageData(roughPixels, 0, 0)
+  registerSprite('clearing', clearing)
+  registerSprite('rough', rough)
   registerSprite('grass', drawArt(grass))
   registerSprite('forest', drawArt(forest))
-  registerSprite('cairn', drawArt(cairn, { scale: 0.7 }))
-  registerSprite('rock', drawArt(rock, { scale: 0.85 }))
-  registerSprite('tree', drawArt(oak, { scale: 0.85 }))
-  // The crown is drawn on the tile above the trunk so it can cover the player.
-  registerSprite('canopy', drawArt(fen, { height: 32, offsetY: 0.25 }))
-  registerSprite('trunk', drawArt(fen, { y: 32, height: 32, offsetY: -0.25 }))
+  registerSprite('plant', drawArt(oak, { height: 32, scale: 0.34, offsetY: 0.22 }))
+  registerSprite('rock', drawArt(rock, { scale: 0.95 }))
+  registerSprite('tree', drawArt(oak, { scale: 0.67, offsetY: 0.12 }))
+  registerSprite('hut', drawArt(hut))
+  for (const [name, source] of [
+    ['oak', oak],
+    ['fen', fen],
+  ] as const) {
+    // Place the crown above the blocking roots so the player can walk behind it.
+    registerSprite(
+      `${name}_canopy`,
+      drawArt(source, { height: 32, heightScale: 1.5, offsetY: 0.125 }),
+    )
+    registerSprite(
+      `${name}_roots`,
+      drawArt(source, { y: 32, height: 32, heightScale: 1.5, offsetY: -0.125 }),
+    )
+  }
 
   const directions = [
     { name: 'down', row: 0, flip: false },
@@ -234,11 +299,14 @@ async function loadSprites() {
     registerSprite(`rowan_w_${name}`, poses[0], walk)
   }
 
-  const mothFrames = [0, 1].map((column) => ({
-    image: drawArt(moth, { x: column * 32, width: 32, scale: 0.8 }),
-    duration: column === 0 ? 850 : 180,
-  }))
-  registerSprite('moth', mothFrames[0].image, mothFrames)
+  for (const [index, figure] of figureEncounters.entries()) {
+    const sheet = figureSheets[index]
+    const frames = [0, 1].map((column) => ({
+      image: drawArt(sheet, { x: column * 32, width: 32, scale: 0.82, offsetY: 0.08 }),
+      duration: column === 0 ? 800 + index * 130 : 180,
+    }))
+    registerSprite(figure.sprite, frames[0].image, frames)
+  }
 }
 
 let drawSprite = (t: number, ctx: CanvasRenderingContext2D, sprite: Sprite[]) => {
@@ -669,8 +737,8 @@ class Area {
   cells: Cell[] = []
   width = 0
   height = 0
-  bgSprites: Sprite[]
   bg!: HTMLCanvasElement
+  edge!: HTMLCanvasElement
   entities: Entity[] = []
   cellAt(x: number, y: number): Cell | null {
     if (x >= this.width || x < 0 || y >= this.height || y < 0) {
@@ -678,11 +746,13 @@ class Area {
     }
     return this.cells[y * this.width + x] ?? null
   }
-  constructor(bg: Sprite[]) {
-    this.bgSprites = bg
-  }
+  constructor(
+    readonly bgSprites: Sprite[],
+    readonly edgeSprites: Sprite[],
+  ) {}
   init() {
     this.bg = getBG(this.bgSprites)
+    this.edge = getBG(this.edgeSprites)
     let player = new Player(spawn.x, spawn.y)
     player.init()
     camera.follow = player
@@ -1037,8 +1107,10 @@ function startRenderer() {
           }
           cell.dirty = false
           img = cell.img
-        } else if (!dirty) {
-          continue
+        } else {
+          if (!dirty) continue
+          const bordersMap = x >= -1 && x <= area.width && y >= -1 && y <= area.height
+          if (bordersMap) img = area.edge
         }
         let ix = 0
         let iy = 0
@@ -1150,41 +1222,52 @@ function startRenderer() {
 
 let init = () => {
   const grass = makeSprite('grass', now)
-  const forest = makeSprite('forest', now)
-  area = new Area([forest])
+  const clearing = makeSprite('clearing', now)
+  const rough = makeSprite('rough', now)
+  area = new Area([makeSprite('forest', now)], [rough, makeSprite('rock', now)])
   area.width = 21
   area.height = 14
-  const spawnIndex = spawn.y * area.width + spawn.x
-  for (let i = 0; i < area.width * area.height; i++) {
-    const terrain = Math.random()
-    const cell = new Cell([terrain < 0.4 ? forest : grass], [])
-    // Keep the starting tile and the first step to the east clear.
-    const canBlock = i !== spawnIndex && i !== spawnIndex + 1
-    const firstTree = i === spawnIndex + area.width
-    if (firstTree) {
-      cell.entity = new CuttableTree(cell)
-    } else if (terrain >= 0.4 && terrain < 0.46) {
-      cell.bgSprites.push(makeSprite('cairn', now))
-    } else if (canBlock && i >= area.width && terrain < 0.5626 && terrain >= 0.514) {
-      const canopy = makeSprite('canopy', now)
-      const north = area.cells[i - area.width]
-      north.olSprites.push(canopy)
-      cell.bgSprites.push(makeSprite('trunk', now))
-      cell.passable = false
-    } else if (canBlock && terrain >= 0.5626 && terrain < 0.60634) {
-      cell.bgSprites.push(makeSprite('rock', now))
-      cell.passable = false
-    }
-    if (canBlock && cell.passable) {
-      if (Math.random() < 0.08) {
-        cell.entity = new CuttableTree(cell)
-      } else if (Math.random() < 0.01) {
-        cell.bgSprites.push(makeSprite('moth', now))
+  const encounters = new Map(
+    figureEncounters.map(({ x, y, sprite, text }) => [y * area.width + x, { sprite, text }]),
+  )
+  encounters.set(6 * area.width + 11, {
+    sprite: 'hut',
+    text: 'A trail hut. Its window is warm, but no one answers the door.',
+  })
+  for (let y = 0; y < area.height; y++) {
+    for (let x = 0; x < area.width; x++) {
+      const terrain = Math.random()
+      const encounter = encounters.get(y * area.width + x)
+      // The connected trails leave a clear approach to every Figure and the hut.
+      const onTrail =
+        (y === 5 && x >= 2 && x <= 18) ||
+        (x === 6 && y >= 5 && y <= 10) ||
+        (y === 10 && x >= 6 && x <= 12)
+      const firstTree = x === spawn.x && y === spawn.y + 1
+      const cell = new Cell([terrain < 0.4 ? clearing : terrain < 0.46 ? rough : grass], [])
+      if (encounter) {
+        cell.bgSprites.push(makeSprite(encounter.sprite, now))
         cell.passable = false
-        cell.entity = new Billboard('A moth is resting here. Its wings twitch as you approach.')
+        cell.entity = new Billboard(encounter.text)
+      } else if (firstTree) {
+        cell.entity = new CuttableTree(cell)
+      } else {
+        if (!onTrail && terrain >= 0.46 && terrain < 0.514) {
+          cell.bgSprites.push(makeSprite('plant', now))
+        }
+        const north = area.cellAt(x, y - 1)
+        if (!onTrail && north && !north.entity && terrain >= 0.514 && terrain < 0.60634) {
+          const tree = terrain < 0.5626 ? 'oak' : 'fen'
+          north.olSprites.push(makeSprite(`${tree}_canopy`, now))
+          cell.bgSprites.push(makeSprite(`${tree}_roots`, now))
+          cell.passable = false
+        }
+        if (!onTrail && cell.passable && Math.random() < 0.08) {
+          cell.entity = new CuttableTree(cell)
+        }
       }
+      area.cells.push(cell)
     }
-    area.cells.push(cell)
   }
   area.cells.forEach((cell) => cell.init())
   area.init()

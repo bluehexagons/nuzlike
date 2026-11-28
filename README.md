@@ -1,6 +1,6 @@
 # Nuzlike
 
-Nuzlike started in 2016 as a monster-catching game with permadeath and became a Canvas 2D tech demo. Explore a randomly generated map, talk to objects, and cut small trees to clear a path. The renderer uses layered sprites and selectively redraws changed tiles.
+Nuzlike started in 2016 as a monster-catching game with permadeath and became a Canvas 2D tech demo. Explore a randomly generated map, meet Figures, and cut small trees to clear a path. The renderer uses layered sprites and selectively redraws changed tiles.
 
 [Play Nuzlike on GitHub Pages](https://bluehexagons.github.io/nuzlike/).
 
