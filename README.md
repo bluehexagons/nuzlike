@@ -17,7 +17,8 @@ Use Node.js 24 or 26 and npm.
 
 - `npm ci` installs the locked dependencies.
 - `npm run dev` starts Vite on loopback. Open the URL it prints.
-- `npm run check` runs TypeScript, Oxlint, Oxfmt's format check, and the production build.
+- `npm run check` runs TypeScript, Oxlint, Oxfmt's format check, unit tests, and the production build.
+- `npm test` runs the unit test suite with Node's built-in test runner.
 - `npm run format` applies Oxfmt.
 - `npm run build` writes a static build to `artifacts/generated/web/`. Run `npm run preview` to serve it locally.
 
