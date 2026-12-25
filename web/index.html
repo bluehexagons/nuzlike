@@ -2,7 +2,12 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta
+      name="description"
+      content="Explore a randomly generated map, meet Figures, and cut small trees in this Canvas 2D tech demo."
+    />
+    <meta name="theme-color" content="#151913" />
     <title>Nuzlike</title>
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="/game.css" />
@@ -28,6 +33,7 @@
           <button type="button" data-action="back">Back</button>
         </div>
       </div>
+      <p id="dialog-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
       <p id="load-error" role="alert" hidden>
         Nuzlike could not load. Reload the page to try again.
       </p>

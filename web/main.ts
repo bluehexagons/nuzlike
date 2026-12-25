@@ -663,11 +663,8 @@ let dialog: (text: string, options?: DialogOptions) => void
 
 function announceStatus(message: string) {
   const region = document.querySelector<HTMLElement>('#dialog-status')
-  if (!region) return
-  region.textContent = ''
-  if (message) {
-    region.textContent = message
-  }
+  if (!region || region.textContent === message) return
+  region.textContent = message
 }
 
 function startRenderer() {
