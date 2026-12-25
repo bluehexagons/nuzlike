@@ -1,7 +1,26 @@
 import { playSfx, unlockAudio } from './audio.ts'
+import { computeChoiceBoxLayout, computeDialogLayout, wrapDialogText } from './dialog.ts'
+import {
+  cloneSprite,
+  isAnimated,
+  mergeSpriteTimeline,
+  soonestTick,
+  Sprite,
+  type Frame,
+} from './sprite.ts'
+import {
+  AREA_HEIGHT,
+  AREA_WIDTH,
+  computeCameraViewport,
+  computeTileSize,
+  FIGURE_ENCOUNTERS,
+  generateMapLayout,
+  SPAWN,
+} from './world.ts'
 
-const tileSize = Math.round(48 * devicePixelRatio)
+const tileSize = computeTileSize(globalThis.devicePixelRatio ?? 1)
 const tickTime = 1000 / 60
+
 function map<T>(entries: Record<string, T>) {
   return new Map(Object.entries(entries))
 }
@@ -23,43 +42,13 @@ const artUrls = {
   hut: new URL('./art/hut.svg', import.meta.url),
 }
 
-const figureEncounters = [
-  {
-    sprite: 'budmole',
-    art: new URL('./art/forest_budmole_motion.svg', import.meta.url),
-    x: 3,
-    y: 6,
-    text: 'A Budmole pokes its leaf-shaped ears out of the soil.',
-  },
-  {
-    sprite: 'mothwisp',
-    art: new URL('./art/forest_mothwisp_motion.svg', import.meta.url),
-    x: 8,
-    y: 4,
-    text: 'The Mothwisp rests with its wings folded. They twitch as you approach.',
-  },
-  {
-    sprite: 'fernlet',
-    art: new URL('./art/starter_fernlet_motion.svg', import.meta.url),
-    x: 13,
-    y: 4,
-    text: 'A Fernlet unfurls its leaves in a sunny patch.',
-  },
-  {
-    sprite: 'cinderkit',
-    art: new URL('./art/starter_cinderkit_motion.svg', import.meta.url),
-    x: 17,
-    y: 6,
-    text: 'A Cinderkit is warming a patch of ground. It watches you without getting up.',
-  },
-  {
-    sprite: 'rillfin',
-    art: new URL('./art/forest_rillfin_motion.svg', import.meta.url),
-    x: 10,
-    y: 9,
-    text: 'A Rillfin flicks its tail. Flecks of light catch on its scales.',
-  },
-]
+const figureArtUrls: Record<string, URL> = {
+  budmole: new URL('./art/forest_budmole_motion.svg', import.meta.url),
+  mothwisp: new URL('./art/forest_mothwisp_motion.svg', import.meta.url),
+  fernlet: new URL('./art/starter_fernlet_motion.svg', import.meta.url),
+  cinderkit: new URL('./art/starter_cinderkit_motion.svg', import.meta.url),
+  rillfin: new URL('./art/forest_rillfin_motion.svg', import.meta.url),
+}
 
 async function loadArt(url: URL) {
   const image = new Image()
@@ -69,6 +58,9 @@ async function loadArt(url: URL) {
   } catch (cause) {
     throw new Error(`Could not load artwork from ${url.pathname}`, { cause })
   }
+  if (image.naturalWidth <= 0 || image.naturalHeight <= 0) {
+    throw new Error(`Artwork from ${url.pathname} has invalid dimensions`)
+  }
   // Rasterize at the asset's pixel grid before scaling or cutting sheet frames.
   const source = document.createElement('canvas')
   source.width = image.naturalWidth
@@ -77,87 +69,11 @@ async function loadArt(url: URL) {
   return source
 }
 
-interface Frame {
-  image: HTMLCanvasElement
-  duration: number
-}
-
 const spriteTemplates = new Map<string, Sprite>()
-class Sprite {
-  name: string
-  image!: HTMLCanvasElement
-  animated = false
-  animating = false
-  frame = 0
-  start = 0
-  elapsed = 0
-  next = 0
-  frames: Frame[] | null = null
-  duration = 0
-  loop = true
-  constructor(name: string) {
-    this.name = name
-  }
-  init() {
-    if (this.frames !== null) {
-      let d = 0
-      for (let i = 0; i < this.frames.length; i++) {
-        d += this.frames[i].duration
-      }
-      this.duration = d
-    }
-  }
-  progress(t: number) {
-    return Math.min((t - this.start + this.elapsed) / this.duration, 1)
-  }
-  reset(t: number) {
-    this.animated = true
-    this.frame = 0
-    this.elapsed = 0
-    this.start = t
-  }
-  animate(t: number) {
-    if (!this.animated || this.frames === null) {
-      return
-    }
-    if (!this.animating) {
-      this.start = t
-      this.animating = true
-    }
-    let f = this.frames[this.frame]
-    while (t >= this.start + f.duration) {
-      this.start += f.duration
-      this.elapsed += f.duration
-      this.frame++
-      if (this.frame === this.frames.length) {
-        if (!this.loop) {
-          this.animated = false
-          this.frame--
-          break
-        } else {
-          this.elapsed = 0
-          this.frame = 0
-        }
-      }
-      f = this.frames[this.frame]
-    }
-    this.next = this.start + f.duration
-    this.image = this.frames[this.frame].image
-  }
-}
+
 function makeSprite(name: string, start: number): Sprite {
   const template = required(spriteTemplates.get(name), `sprite "${name}"`)
-  if (!template.animated) {
-    return template
-  }
-  const sprite = new Sprite(name)
-  sprite.image = template.image
-  sprite.frames = template.frames
-  sprite.animated = true
-  sprite.loop = template.loop
-  sprite.duration = template.duration
-  sprite.start = start
-  return sprite
+  return cloneSprite(template, start)
 }
 
 function drawArt(
@@ -218,7 +134,11 @@ async function loadSprites() {
     loadArt(artUrls.fen),
     loadArt(artUrls.rowan),
     loadArt(artUrls.hut),
-    Promise.all(figureEncounters.map((figure) => loadArt(figure.art))),
+    Promise.all(
+      FIGURE_ENCOUNTERS.map((figure) =>
+        loadArt(required(figureArtUrls[figure.sprite], `figure artwork "${figure.sprite}"`)),
+      ),
+    ),
   ])
   const clearing = drawArt(grass, { width: 1, height: 1 })
   const rough = drawArt(forest)
@@ -229,7 +149,11 @@ async function loadSprites() {
   const clearingBase = clearingContext.getImageData(0, 0, 1, 1).data
   // Keep the forest fleck pattern and let the clearing color continue beneath it.
   for (let offset = 0; offset < roughPixels.data.length; offset += 4) {
-    const isBackground = roughPixels.data[offset] === forestBase[0]
+    const isBackground =
+      roughPixels.data[offset] === forestBase[0] &&
+      roughPixels.data[offset + 1] === forestBase[1] &&
+      roughPixels.data[offset + 2] === forestBase[2] &&
+      roughPixels.data[offset + 3] === forestBase[3]
     roughPixels.data.set(isBackground ? clearingBase : forestBase, offset)
   }
   roughContext.putImageData(roughPixels, 0, 0)
@@ -276,7 +200,7 @@ async function loadSprites() {
     registerSprite(`rowan_w_${name}`, poses[0], walk)
   }
 
-  for (const [index, figure] of figureEncounters.entries()) {
+  for (const [index, figure] of FIGURE_ENCOUNTERS.entries()) {
     const sheet = figureSheets[index]
     const frames = [0, 1].map((column) => ({
       image: drawArt(sheet, { x: column * 32, width: 32, scale: 0.82, offsetY: 0.08 }),
@@ -286,119 +210,63 @@ async function loadSprites() {
   }
 }
 
-let drawSprite = (t: number, ctx: CanvasRenderingContext2D, sprite: Sprite[]) => {
-  for (let i = 0; i < sprite.length; i++) {
-    let s = sprite[i]
-    if (s.animated) {
-      s.animate(t)
+function drawSprite(t: number, ctx: CanvasRenderingContext2D, sprites: readonly Sprite[]) {
+  for (const sprite of sprites) {
+    if (sprite.animated) {
+      sprite.animate(t)
     }
-    ctx.drawImage(s.image, 0, 0, 1, 1)
+    ctx.drawImage(sprite.image, 0, 0, 1, 1)
   }
 }
 
 const bgSyncTime = 0
-let bgCache = new Map<string, HTMLCanvasElement>()
-let getBG = (bg: Sprite[]): HTMLCanvasElement => {
-  let name = bg.map((o) => o['name']).join(':')
+const bgCache = new Map<string, HTMLCanvasElement>()
+function getBG(bg: readonly Sprite[]): HTMLCanvasElement {
+  const name = bg.map((o) => o.name).join(':')
   const cached = bgCache.get(name)
   if (cached) {
     return cached
   }
-  let canvas = document.createElement('canvas')
+  const canvas = document.createElement('canvas')
   canvas.width = tileSize
   canvas.height = tileSize
-  let ctx = required(canvas.getContext('2d'), '2D canvas context')
+  const ctx = required(canvas.getContext('2d'), '2D canvas context')
   ctx.imageSmoothingEnabled = false
   ctx.scale(tileSize, tileSize)
   drawSprite(bgSyncTime, ctx, bg)
   bgCache.set(name, canvas)
   return canvas
 }
-let mergeCache = new Map<string, Sprite>()
-let mergeSprites = (sprites: Sprite[]): Sprite => {
-  let name = sprites.map((o) => o['name']).join(':')
+
+const mergeCache = new Map<string, Sprite>()
+function mergeSprites(sprites: readonly Sprite[]): Sprite {
+  const name = sprites.map((o) => o.name).join(':')
   const cached = mergeCache.get(name)
   if (cached) {
     return cached
   }
-  let sprite = new Sprite(name)
-  let synced = false
-  let t = bgSyncTime
-  sprite.reset(t)
-  let frames: Frame[] = []
-  let tries = 0
-  while (tries < 16) {
-    let canvas = document.createElement('canvas')
+  const merged = mergeSpriteTimeline(sprites, bgSyncTime, (images) => {
+    const canvas = document.createElement('canvas')
     canvas.width = tileSize
     canvas.height = tileSize
-    let ctx = required(canvas.getContext('2d'), '2D canvas context')
+    const ctx = required(canvas.getContext('2d'), '2D canvas context')
     ctx.imageSmoothingEnabled = false
-    ctx.scale(tileSize, tileSize)
-    drawSprite(t, ctx, sprites)
-    let next = Infinity
-    synced = true
-    for (let i = 0; i < sprites.length; i++) {
-      let s = sprites[i]
-      if (s.animated) {
-        if (s.next < next) {
-          next = s.next
-        }
-        if (s.frame !== 0) {
-          synced = false
-        }
-      }
+    for (const image of images) {
+      ctx.drawImage(image, 0, 0, tileSize, tileSize)
     }
-    if (tries > 0 && synced) {
-      break
-    }
-    for (let i = 0; i < sprites.length; i++) {
-      let s = sprites[i]
-      if (s.animated) {
-        s.animate(t)
-      }
-    }
-
-    frames.push({
-      image: canvas,
-      duration: next - t,
-    })
-    t = next
-    tries++
-  }
-  sprite.frames = frames
-  sprite.init()
-  sprite.image = frames[0].image
-  sprite.next = bgSyncTime + frames[0].duration
-  mergeCache.set(name, sprite)
-  return sprite
+    return canvas
+  })
+  mergeCache.set(name, merged)
+  return merged
 }
 
-let isAnimated = (sprites: Sprite[]): boolean => {
-  for (let i = 0; i < sprites.length; i++) {
-    if (sprites[i].animated) {
-      return true
-    }
-  }
-  return false
-}
-let soonestTick = (sprites: Sprite[]): number => {
-  if (sprites.length === 0) {
-    return Infinity
-  }
-  let soonest = Infinity
-  for (let i = 0; i < sprites.length; i++) {
-    if (sprites[i].animated && sprites[i].next < soonest) {
-      soonest = sprites[i].next
-    }
-  }
-  return soonest
-}
 let now = bgSyncTime
+
 class Cell {
   bgAnim: Sprite | null = null
   bgSprites: Sprite[] // considered safe to cache
   fgSprites: Sprite[] // not safe to cache
-  olSprites: Sprite[] = [] // overlay sprites.. they should point to bg if animated, only drawn if fg or sprite over
+  olSprites: Sprite[] = [] // overlay sprites.. drawn above foreground and moving entities
   updated = true
   dirty = true
   bg!: HTMLCanvasElement
@@ -406,50 +274,52 @@ class Cell {
   ctx: CanvasRenderingContext2D | null = null
   animated = false
   nextTick = Infinity
-  nextKind = false
   passable = true
   entity: Entity | null = null
+
+  constructor(bg: Sprite[], fg: Sprite[]) {
+    this.bgSprites = bg
+    this.fgSprites = fg
+  }
+
   refresh() {
     if (this.bgAnim !== null) {
-      let bg = this.bgAnim.next
-      let fg = soonestTick(this.fgSprites)
-      this.nextKind = bg <= fg
-      this.nextTick = Math.min(bg, fg)
+      this.nextTick = Math.min(this.bgAnim.next, soonestTick(this.fgSprites))
     } else {
-      this.nextKind = false
       this.nextTick = soonestTick(this.fgSprites)
     }
     this.updated = true
-    this.animated = isAnimated(this.bgSprites) || isAnimated(this.fgSprites)
+    this.animated = (this.bgAnim !== null && this.bgAnim.animated) || isAnimated(this.fgSprites)
   }
+
   update(t: number) {
-    if (this.bgAnim !== null && this.nextKind) {
-      this.bgAnim.animate(t)
+    if (this.bgAnim !== null) {
+      if (this.bgAnim.next <= t) {
+        this.bgAnim.animate(t)
+      }
       this.bg = this.bgAnim.image
     }
-    if (this.ctx === null && (this.fgSprites.length > 0 || this.olSprites.length > 0)) {
-      this.img = document.createElement('canvas')
-      this.img.width = tileSize
-      this.img.height = tileSize
-      this.ctx = required(this.img.getContext('2d'), '2D canvas context')
-      this.ctx.imageSmoothingEnabled = false
-      this.ctx.scale(tileSize, tileSize)
-    }
-    if (this.ctx !== null) {
+    if (this.fgSprites.length === 0 && this.olSprites.length === 0) {
+      this.ctx = null
+      this.img = this.bg
+    } else {
+      if (this.ctx === null) {
+        this.img = document.createElement('canvas')
+        this.img.width = tileSize
+        this.img.height = tileSize
+        this.ctx = required(this.img.getContext('2d'), '2D canvas context')
+        this.ctx.imageSmoothingEnabled = false
+        this.ctx.scale(tileSize, tileSize)
+      }
       this.ctx.clearRect(0, 0, 1, 1)
       this.ctx.drawImage(this.bg, 0, 0, 1, 1)
       drawSprite(t, this.ctx, this.fgSprites)
       drawSprite(t, this.ctx, this.olSprites)
-    } else {
-      this.img = this.bg
     }
     this.refresh()
     this.updated = false
   }
-  constructor(bg: Sprite[], fg: Sprite[]) {
-    this.bgSprites = bg
-    this.fgSprites = fg || []
-  }
+
   init() {
     if (isAnimated(this.bgSprites)) {
       this.bgAnim = mergeSprites(this.bgSprites)
@@ -457,7 +327,6 @@ class Cell {
     } else {
       this.bg = getBG(this.bgSprites)
     }
-
     this.update(now)
   }
 }
@@ -474,39 +343,6 @@ interface Entity {
   interact?: () => void
 }
 
-let player_actions = map<(p: Player, t: number) => void>({
-  'up:down': (p: Player) => {
-    p.movePress('up')
-  },
-  up: (p: Player, t: number) => {
-    p.move('up', t)
-  },
-  'left:down': (p: Player) => {
-    p.movePress('left')
-  },
-  left: (p: Player, t: number) => {
-    p.move('left', t)
-  },
-  'down:down': (p: Player) => {
-    p.movePress('down')
-  },
-  down: (p: Player, t: number) => {
-    p.move('down', t)
-  },
-  'right:down': (p: Player) => {
-    p.movePress('right')
-  },
-  right: (p: Player, t: number) => {
-    p.move('right', t)
-  },
-  'interact:down': (p: Player) => {
-    if (p.moving) {
-      return
-    }
-    let cell = area.cellAt(p.x + dMap[p.facing][0], p.y + dMap[p.facing][1])
-    cell?.entity?.interact?.()
-  },
-})
 const dMap = {
   up: [0, -1],
   left: [-1, 0],
@@ -519,6 +355,40 @@ function isDirection(action: string | undefined): action is Direction {
   return action !== undefined && Object.hasOwn(dMap, action)
 }
 
+const playerActions = map<(p: Player, t: number) => void>({
+  'up:down': (p: Player, t: number) => {
+    p.movePress('up', t)
+  },
+  up: (p: Player, t: number) => {
+    p.move('up', t)
+  },
+  'left:down': (p: Player, t: number) => {
+    p.movePress('left', t)
+  },
+  left: (p: Player, t: number) => {
+    p.move('left', t)
+  },
+  'down:down': (p: Player, t: number) => {
+    p.movePress('down', t)
+  },
+  down: (p: Player, t: number) => {
+    p.move('down', t)
+  },
+  'right:down': (p: Player, t: number) => {
+    p.movePress('right', t)
+  },
+  right: (p: Player, t: number) => {
+    p.move('right', t)
+  },
+  'interact:down': (p: Player) => {
+    if (p.moving) {
+      return
+    }
+    const cell = area.cellAt(p.x + dMap[p.facing][0], p.y + dMap[p.facing][1])
+    cell?.entity?.interact?.()
+  },
+})
+
 class Player implements Entity {
   sprites: Sprite[] = []
   paint = false
@@ -528,8 +398,8 @@ class Player implements Entity {
   cy: number
   dx: number
   dy: number
-  w: number = 1
-  h: number = 1
+  w = 1
+  h = 1
   sprite = 'rowan'
   facing: Direction = 'down'
   turned = false
@@ -540,16 +410,30 @@ class Player implements Entity {
   queueTurn: Direction | null = null
   queuedTouchStep: Direction | null = null
   step = false
+
   constructor(x: number, y: number) {
     this.x = this.cx = this.dx = x
     this.y = this.cy = this.dy = y
   }
-  setSprite(s: string) {
+
+  private settleInCell() {
+    if (!this.paint) {
+      return
+    }
+    const cell = required(area.cellAt(this.x, this.y), 'player cell')
+    this.cell = cell
+    this.cutoff = cell.fgSprites.length
+    this.paint = false
+    cell.fgSprites.push(...this.sprites)
+    cell.refresh()
+  }
+
+  setSprite(s: string, t = now) {
     if (s === this.lastSprite) {
       return
     }
     this.lastSprite = s
-    this.sprites[0] = makeSprite(s, now)
+    this.sprites[0] = makeSprite(s, t)
     if (!this.paint) {
       const cell = required(this.cell, 'player cell')
       cell.fgSprites.length = this.cutoff
@@ -557,14 +441,16 @@ class Player implements Entity {
       cell.refresh()
     }
   }
-  movePress(direction: Direction) {
+
+  movePress(direction: Direction, t: number) {
     if (this.moving) {
       return
     }
     this.turned = this.facing !== direction
     this.facing = direction
-    this.setSprite(this.sprite + '_' + this.facing)
+    this.setSprite(`${this.sprite}_${this.facing}`, t)
   }
+
   move(direction: Direction, t: number, immediate = false) {
     if (this.moving) {
       if (immediate) {
@@ -580,17 +466,11 @@ class Player implements Entity {
     this.turned = false
     this.dx = this.x + dMap[direction][0]
     this.dy = this.y + dMap[direction][1]
-    let dest = area.cellAt(this.dx, this.dy)
+    const dest = area.cellAt(this.dx, this.dy)
     this.facing = direction
     if (dest === null || !dest.passable) {
-      if (this.paint) {
-        const cell = required(area.cellAt(this.x, this.y), 'player cell')
-        this.cell = cell
-        this.cutoff = this.cell.fgSprites.length
-        this.paint = false
-        cell.fgSprites.push(...this.sprites)
-      }
-      this.setSprite(this.sprite + '_' + this.facing)
+      this.settleInCell()
+      this.setSprite(`${this.sprite}_${this.facing}`, t)
       return
     }
     if (!this.paint) {
@@ -600,11 +480,12 @@ class Player implements Entity {
       cell.refresh()
       this.cell = null
     }
-    this.setSprite(this.sprite + '_w_' + this.facing)
+    this.setSprite(`${this.sprite}_w_${this.facing}`, t)
     this.step = this.sprites[0].progress(t) >= 0.5
     this.sprites[0].loop = false
     this.moving = true
   }
+
   tick = (t: number) => {
     this.queueTurn = null
     for (const action of actions) {
@@ -612,7 +493,7 @@ class Player implements Entity {
         const direction = action.slice(0, -5)
         if (isDirection(direction)) this.move(direction, t, true)
       } else {
-        player_actions.get(action)?.(this, t)
+        playerActions.get(action)?.(this, t)
       }
     }
     if (this.moving && this.sprites[0].progress(t) >= (this.step ? 1 : 0.5)) {
@@ -624,23 +505,18 @@ class Player implements Entity {
       const nextDirection = this.queuedTouchStep ?? this.queueTurn
       const immediate = this.queuedTouchStep !== null
       this.queuedTouchStep = null
-      if (this.sprites[0].progress(t) === 1) {
+      if (this.sprites[0].progress(t) >= 1) {
         this.sprites[0].reset(t)
       }
       if (nextDirection) {
         this.move(nextDirection, t, immediate)
         return
       }
-      if (this.paint) {
-        const cell = required(area.cellAt(this.x, this.y), 'player cell')
-        this.cell = cell
-        this.cutoff = this.cell.fgSprites.length
-        this.paint = false
-        cell.fgSprites.push(...this.sprites)
-      }
-      this.setSprite(this.sprite + '_' + this.facing)
+      this.settleInCell()
+      this.setSprite(`${this.sprite}_${this.facing}`, t)
     }
   }
+
   draw = (t: number) => {
     if (this.moving) {
       let progress = this.sprites[0].progress(t)
@@ -654,11 +530,12 @@ class Player implements Entity {
       this.y = this.cy + (this.dy - this.cy) * progress
     }
   }
+
   init() {
     const cell = required(area.cellAt(this.x, this.y), 'player cell')
     this.cell = cell
-    this.cutoff = this.cell.fgSprites.length
-    this.setSprite(this.sprite + '_' + this.facing)
+    this.cutoff = cell.fgSprites.length
+    this.setSprite(`${this.sprite}_${this.facing}`, now)
   }
 }
 
@@ -673,8 +550,11 @@ abstract class Interactable implements Entity {
 }
 
 class Billboard extends Interactable {
-  constructor(readonly text: string) {
+  readonly text: string
+
+  constructor(text: string) {
     super()
+    this.text = text
   }
 
   interact() {
@@ -683,8 +563,11 @@ class Billboard extends Interactable {
 }
 
 class CuttableTree extends Interactable {
-  constructor(readonly cell: Cell) {
+  readonly cell: Cell
+
+  constructor(cell: Cell) {
     super()
+    this.cell = cell
     cell.fgSprites.push(makeSprite('tree', now))
     cell.passable = false
   }
@@ -708,29 +591,32 @@ class CuttableTree extends Interactable {
   }
 }
 
-const spawn = { x: 5, y: 5 }
-
 class Area {
+  readonly bgSprites: Sprite[]
+  readonly edgeSprites: Sprite[]
   cells: Cell[] = []
   width = 0
   height = 0
   bg!: HTMLCanvasElement
   edge!: HTMLCanvasElement
   entities: Entity[] = []
+
+  constructor(bgSprites: Sprite[], edgeSprites: Sprite[]) {
+    this.bgSprites = bgSprites
+    this.edgeSprites = edgeSprites
+  }
+
   cellAt(x: number, y: number): Cell | null {
     if (x >= this.width || x < 0 || y >= this.height || y < 0) {
       return null
     }
     return this.cells[y * this.width + x] ?? null
   }
-  constructor(
-    readonly bgSprites: Sprite[],
-    readonly edgeSprites: Sprite[],
-  ) {}
+
   init() {
     this.bg = getBG(this.bgSprites)
     this.edge = getBG(this.edgeSprites)
-    let player = new Player(spawn.x, spawn.y)
+    const player = new Player(SPAWN.x, SPAWN.y)
     player.init()
     camera.follow = player
     this.entities.push(player)
@@ -739,18 +625,18 @@ class Area {
 
 let area: Area
 
-let camera = {
+const camera = {
   x: 9,
   y: 9,
-  width: 21,
-  height: 14,
+  width: AREA_WIDTH,
+  height: AREA_HEIGHT,
   follow: null as Player | null,
 }
 
-let actions: string[] = []
+const actions: string[] = []
 const held = new Map<Direction, number>()
 const pressedDirections = new Map<string, Direction>()
-let bindings = map<string>({
+const bindings = map<string>({
   w: 'up',
   a: 'left',
   s: 'down',
@@ -763,16 +649,27 @@ let bindings = map<string>({
   Enter: 'interact',
   Backspace: 'back',
   Escape: 'back',
-  t: 'test',
 })
 
 let dirty = true
 let tickNow = 0
+let dialogOpen = false
+
 interface DialogOptions {
   choice?: string[]
   callback?: (selected: number) => void
 }
 let dialog: (text: string, options?: DialogOptions) => void
+
+function announceStatus(message: string) {
+  const region = document.querySelector<HTMLElement>('#dialog-status')
+  if (!region) return
+  region.textContent = ''
+  if (message) {
+    region.textContent = message
+  }
+}
+
 function startRenderer() {
   const canvas = required(document.querySelector('canvas'), 'game canvas')
   canvas.width = camera.width * tileSize
@@ -781,85 +678,136 @@ function startRenderer() {
   ctx.imageSmoothingEnabled = false
   ctx.scale(tileSize, tileSize)
 
+  const dialogLayout = computeDialogLayout(camera.width, camera.height, tileSize)
+  const pageLines = 3
+  const textDelay = 7
+  const blabDelay = 100
+
   let render: (elapsed: number) => void = mapScene
   let lines: string[] = []
   let choice: string[] | null = null
-  let choiceWidth = 0
+  let maxChoiceLabelWidth = 0
   let dialogCallback: DialogOptions['callback']
   let selected = 0
   let line = 0
   let pageOffset = 0
-  let pageLines = 3
   let writtenIndex = 0
-  let writtenWidth = 0
-  let textDelay = 7
-  let lastWrote = 0
-  let fontSize = (tileSize * 0.7) | 0
-  let lineSize = (tileSize * 0.75) | 0
+  let textElapsed = 0
+  let blabElapsed = blabDelay
   let animating = true
-  let paintMore = () => {
-    if (line < lines.length) {
-      ctx.fillStyle = 'rgb(28, 28, 28)'
-      ctx.fillRect(camera.width - 0.5, camera.height - 0.5, 0.2, 0.2)
-    } else if (choice !== null) {
-      // choice at the end of the dialog
-      selected = 0
-      ctx.strokeStyle = 'rgb(55, 55, 55)'
-      ctx.lineWidth = 0.1
-      ctx.fillStyle = 'rgb(230, 230, 230)'
-      ctx.save()
-      ctx.scale(1 / tileSize, 1 / tileSize)
-      ctx.strokeRect(
-        camera.width * tileSize - choiceWidth - 2.5,
-        (camera.height - 5.6) * tileSize,
-        choiceWidth,
-        choice.length * fontSize + 0.4,
-      )
-      ctx.fillRect(
-        camera.width * tileSize - choiceWidth - 2.5,
-        (camera.height - 5.6) * tileSize,
-        choiceWidth,
-        choice.length * fontSize + 0.4,
-      )
-      ctx.font = fontSize + 'px sans-serif'
-      ctx.textBaseline = 'top'
-      ctx.fillStyle = 'rgb(28, 28, 28)'
-      for (let i = 0; i < choice.length; i++) {
-        ctx.fillText(
-          choice[i],
-          camera.width * tileSize - choiceWidth + 7.5,
-          i * fontSize + (camera.height - 5.5) * tileSize - 5,
-        )
-      }
+
+  function withPixelSpace(draw: () => void) {
+    ctx.save()
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    try {
+      draw()
+    } finally {
       ctx.restore()
-      paintSelect()
     }
   }
-  let paintSelect = () => {
-    ctx.save()
-    ctx.scale(1 / tileSize, 1 / tileSize)
-    const currentChoice = required(choice, 'dialog choices')
-    let bx = camera.width * tileSize - choiceWidth
-    let by = selected * fontSize + (camera.height - 5.5) * tileSize + fontSize * 0.5 - 5
-    ctx.fillStyle = 'rgb(230, 230, 230)'
-    ctx.fillRect(
-      bx - 1,
-      (camera.height - 5.6) * tileSize,
-      10,
-      currentChoice.length * fontSize + 0.4,
-    )
-    ctx.fillStyle = 'rgb(33, 33, 33)'
-    ctx.beginPath()
-    ctx.moveTo(bx, by - 5)
-    ctx.lineTo(bx, by + 5)
-    ctx.lineTo(bx + 7.5, by)
-    ctx.fill()
-    ctx.restore()
+
+  function paintDialogBox(includeText: boolean) {
+    withPixelSpace(() => {
+      ctx.strokeStyle = 'rgb(55, 55, 55)'
+      ctx.lineWidth = dialogLayout.borderWidth
+      ctx.strokeRect(
+        dialogLayout.boxX,
+        dialogLayout.boxY,
+        dialogLayout.boxWidth,
+        dialogLayout.boxHeight,
+      )
+      ctx.fillStyle = 'rgb(230, 230, 230)'
+      ctx.fillRect(
+        dialogLayout.boxX,
+        dialogLayout.boxY,
+        dialogLayout.boxWidth,
+        dialogLayout.boxHeight,
+      )
+      if (!includeText) return
+
+      ctx.font = `${dialogLayout.fontSize}px sans-serif`
+      ctx.textBaseline = 'top'
+      ctx.fillStyle = 'rgb(28, 28, 28)'
+      const pageEnd = Math.min(pageOffset + pageLines, lines.length)
+      for (let i = pageOffset; i < pageEnd; i++) {
+        let text: string
+        if (i < line) {
+          text = lines[i]
+        } else if (i === line && writtenIndex > 0) {
+          text = lines[i].slice(0, writtenIndex)
+        } else {
+          break
+        }
+        if (text.length > 0) {
+          ctx.fillText(
+            text,
+            dialogLayout.textX,
+            dialogLayout.textY + dialogLayout.lineSize * (i - pageOffset),
+          )
+        }
+      }
+    })
   }
-  let nextBlab = 0
-  let blabDelay = 100
-  function textScene() {
-    const textNow = performance.now()
+
+  function paintChoiceBox() {
+    const currentChoice = required(choice, 'dialog choices')
+    const layout = computeChoiceBoxLayout(
+      camera.width,
+      camera.height,
+      tileSize,
+      maxChoiceLabelWidth,
+      currentChoice.length,
+    )
+    withPixelSpace(() => {
+      ctx.strokeStyle = 'rgb(55, 55, 55)'
+      ctx.lineWidth = layout.borderWidth
+      ctx.strokeRect(layout.boxX, layout.boxY, layout.boxWidth, layout.boxHeight)
+      ctx.fillStyle = 'rgb(230, 230, 230)'
+      ctx.fillRect(layout.boxX, layout.boxY, layout.boxWidth, layout.boxHeight)
+
+      ctx.font = `${layout.fontSize}px sans-serif`
+      ctx.textBaseline = 'top'
+      ctx.fillStyle = 'rgb(28, 28, 28)'
+      const textOffsetY = Math.round((layout.rowHeight - layout.fontSize) / 2)
+      for (let i = 0; i < currentChoice.length; i++) {
+        ctx.fillText(
+          currentChoice[i],
+          layout.textX,
+          layout.boxY + layout.paddingY + i * layout.rowHeight + textOffsetY,
+        )
+      }
+
+      const arrowCenterY =
+        layout.boxY + layout.paddingY + selected * layout.rowHeight + layout.rowHeight / 2
+      ctx.fillStyle = 'rgb(33, 33, 33)'
+      ctx.beginPath()
+      ctx.moveTo(layout.arrowX, arrowCenterY - layout.arrowHeight / 2)
+      ctx.lineTo(layout.arrowX, arrowCenterY + layout.arrowHeight / 2)
+      ctx.lineTo(layout.arrowX + layout.arrowWidth, arrowCenterY)
+      ctx.closePath()
+      ctx.fill()
+    })
+  }
+
+  function paintMore() {
+    if (line < lines.length) {
+      withPixelSpace(() => {
+        ctx.fillStyle = 'rgb(28, 28, 28)'
+        ctx.fillRect(
+          dialogLayout.moreX,
+          dialogLayout.moreY,
+          dialogLayout.moreSize,
+          dialogLayout.moreSize,
+        )
+      })
+    } else if (choice !== null) {
+      selected = 0
+      paintChoiceBox()
+      announceStatus(`Selected option: ${choice[selected]}`)
+    }
+  }
+
+  function textScene(elapsed: number) {
     for (let i = 0; i < actions.length; i++) {
       if (actions[i] === 'back:down') {
         closeDialog(-1)
@@ -867,37 +815,18 @@ function startRenderer() {
       }
       if (actions[i] === 'interact:down') {
         if (animating) {
-          ctx.save()
-          ctx.scale(1 / tileSize, 1 / tileSize)
-          ctx.font = fontSize + 'px sans-serif'
-          ctx.textBaseline = 'top'
-          ctx.fillStyle = 'rgb(28, 28, 28)'
-          ctx.fillText(
-            lines[line].substr(writtenIndex),
-            1 * tileSize + writtenWidth,
-            (camera.height - 2.5) * tileSize + lineSize * (line - pageOffset),
-          )
-          line++
-          while (line < lines.length && line - pageOffset < pageLines) {
-            ctx.fillText(
-              lines[line],
-              1 * tileSize,
-              (camera.height - 2.5) * tileSize + lineSize * (line - pageOffset),
-            )
-            line++
-          }
+          line = Math.min(pageOffset + pageLines, lines.length)
+          writtenIndex = 0
           animating = false
-          ctx.restore()
+          paintDialogBox(true)
           paintMore()
         } else if (line < lines.length) {
           animating = true
           pageOffset += pageLines
-          writtenWidth = 0
           writtenIndex = 0
-          lastWrote = textNow
-          nextBlab = textNow + blabDelay
-          ctx.fillStyle = 'rgb(230, 230, 230)'
-          ctx.fillRect(0.1, camera.height - 2.6, camera.width - 0.2, 2.5)
+          textElapsed = 0
+          blabElapsed = blabDelay
+          paintDialogBox(false)
         } else {
           closeDialog(choice ? selected : -1)
           return
@@ -907,250 +836,212 @@ function startRenderer() {
         return
       } else if (!animating && choice !== null) {
         if (actions[i] === 'up:down' || actions[i] === 'up:step') {
-          selected--
-          if (selected < 0) {
-            selected = choice.length + selected
-          }
-          paintSelect()
+          selected = (selected + choice.length - 1) % choice.length
+          paintChoiceBox()
+          announceStatus(`Selected option: ${choice[selected]}`)
           playSfx('move')
         } else if (actions[i] === 'down:down' || actions[i] === 'down:step') {
           selected = (selected + 1) % choice.length
-          paintSelect()
+          paintChoiceBox()
+          announceStatus(`Selected option: ${choice[selected]}`)
           playSfx('move')
         }
       }
     }
     actions.length = 0
-    if (animating) {
-      let n = Math.floor((textNow - lastWrote) / textDelay)
-      if (n <= 0) {
-        return
-      }
-      lastWrote += n * textDelay
-      if (writtenIndex < lines[line].length) {
-        let s = lines[line].substr(writtenIndex, n)
-        ctx.save()
-        ctx.scale(1 / tileSize, 1 / tileSize)
-        ctx.font = fontSize + 'px sans-serif'
-        ctx.textBaseline = 'top'
-        ctx.fillStyle = 'rgb(28, 28, 28)'
-        ctx.fillText(
-          s,
-          1 * tileSize + writtenWidth,
-          (camera.height - 2.5) * tileSize + lineSize * (line - pageOffset),
-        )
-        writtenWidth += ctx.measureText(s).width
-        writtenIndex += n
-        ctx.restore()
-      } else {
-        writtenIndex = 0
-        writtenWidth = 0
+
+    if (!animating) {
+      return
+    }
+    textElapsed += elapsed
+    blabElapsed += elapsed
+    let charsToReveal = Math.floor(textElapsed / textDelay)
+    if (charsToReveal <= 0) {
+      return
+    }
+    textElapsed -= charsToReveal * textDelay
+
+    const pageEnd = Math.min(pageOffset + pageLines, lines.length)
+    let advanced = false
+    while (charsToReveal > 0 && line < pageEnd) {
+      const remaining = lines[line].length - writtenIndex
+      if (remaining <= 0) {
         line++
+        writtenIndex = 0
+        advanced = true
+        continue
       }
-      if (line >= lines.length || line - pageOffset >= pageLines) {
-        animating = false
+      const step = Math.min(charsToReveal, remaining)
+      writtenIndex += step
+      charsToReveal -= step
+      advanced = true
+      if (writtenIndex >= lines[line].length) {
+        line++
+        writtenIndex = 0
+      }
+    }
+    if (line >= pageEnd) {
+      animating = false
+    }
+    if (advanced) {
+      paintDialogBox(true)
+      if (!animating) {
         paintMore()
       }
-      if (textNow > nextBlab) {
+      if (blabElapsed >= blabDelay) {
         playSfx('blab')
-        nextBlab = textNow + blabDelay
+        blabElapsed = 0
       }
     }
   }
-  let wordsre = /[^ -]+[ -]*/g
+
   function closeDialog(selection: number) {
+    dialogOpen = false
     render = mapScene
     dirty = true
     actions.length = 0
+    announceStatus('')
     dialogCallback?.(selection)
     playSfx(selection < 0 ? 'back' : 'pick')
   }
+
   function dialogSetup() {
-    const textNow = performance.now()
+    dirty = true
     paintMap()
-    ctx.strokeStyle = 'rgb(55, 55, 55)'
-    ctx.lineWidth = 0.1
-    ctx.strokeRect(0.1, camera.height - 2.6, camera.width - 0.2, 2.5)
-    ctx.fillStyle = 'rgb(230, 230, 230)'
-    ctx.fillRect(0.1, camera.height - 2.6, camera.width - 0.2, 2.5)
     writtenIndex = 0
-    writtenWidth = 0
     animating = true
     pageOffset = 0
-
     line = 0
-    lastWrote = textNow
-
+    textElapsed = 0
+    blabElapsed = blabDelay
+    paintDialogBox(false)
     render = textScene
-    nextBlab = textNow
   }
+
   dialog = (allText, options) => {
+    dialogOpen = true
+    clearMovementInput()
     choice = options?.choice ?? null
     dialogCallback = options?.callback
 
-    ctx.save()
-    // scaling to measure text
-    ctx.scale(1 / tileSize, 1 / tileSize)
-    ctx.font = fontSize + 'px sans-serif'
-    ctx.textBaseline = 'top'
-    ctx.fillStyle = 'rgb(28, 28, 28)'
-
-    let splitText = allText.split('\n')
-    lines.length = 0
-    for (let i = 0; i < splitText.length; i++) {
-      let text = splitText[i]
-      let aword = wordsre.exec(text)
-      let lineStart = 0
-      let lineWidth = 0
-      let chars = 0
-      let wrapAt = (camera.width - 2) * tileSize
-
-      // word wrap for the dialog
-      while (aword !== null) {
-        let [word] = aword
-        let w = ctx.measureText(word).width
-        if (lineWidth + w > wrapAt) {
-          if (word.endsWith(' ')) {
-            // if it ends in whitespace, see if it can fit at the end of current line without whitespace included
-            let tw = ctx.measureText(word.trim()).width
-            if (lineWidth + tw <= wrapAt) {
-              chars += word.length
-              lines.push(text.substring(lineStart, chars).trim())
-              lineWidth = 0
-              lineStart = chars
-              aword = wordsre.exec(text)
-              continue
-            }
+    withPixelSpace(() => {
+      ctx.font = `${dialogLayout.fontSize}px sans-serif`
+      lines = wrapDialogText(
+        allText,
+        dialogLayout.maxTextWidth,
+        (text) => ctx.measureText(text).width,
+      )
+      maxChoiceLabelWidth = 0
+      if (choice !== null) {
+        for (const label of choice) {
+          const width = ctx.measureText(label).width
+          if (width > maxChoiceLabelWidth) {
+            maxChoiceLabelWidth = width
           }
-          lines.push(text.substring(lineStart, chars).trim())
-          lineStart = chars
-          lineWidth = 0
-        }
-        chars += word.length
-        lineWidth += w
-        aword = wordsre.exec(text)
-      }
-      if (lineStart !== text.length) {
-        lines.push(text.substring(lineStart, chars).trim())
-      }
-    }
-
-    if (lines.length === 0) lines.push('')
-
-    // measure widest choice
-    if (choice !== null) {
-      choiceWidth = 0
-      for (let i = 0; i < choice.length; i++) {
-        let l = ctx.measureText(choice[i]).width
-        if (l > choiceWidth) {
-          choiceWidth = l
         }
       }
-    }
-    choiceWidth += 15
+    })
 
-    ctx.restore()
+    announceStatus(allText.replace(/\n+/g, ' '))
     render = dialogSetup
   }
 
-  let paintMap = () => {
-    let x1 = Math.floor(camera.x - camera.width / 2 + 0.5)
-    let x2 = Math.floor(camera.x + camera.width / 2 + 0.5)
-    let y1 = Math.floor(camera.y - camera.height / 2)
-    let y2 = Math.floor(camera.y + camera.height / 2)
-    let ox = camera.x - Math.floor(camera.x)
-    let px = Math.floor(ox * tileSize)
-    let oy = camera.y - Math.floor(camera.y)
-    let py = Math.floor(oy * tileSize)
+  function paintMap() {
+    const { x1, x2, y1, y2, px, py, ox, oy } = computeCameraViewport(
+      camera.x,
+      camera.y,
+      camera.width,
+      camera.height,
+      tileSize,
+    )
+    ctx.save()
     ctx.translate(-x1 - ox, -y1 - oy)
-
-    for (let x = x1; x <= x2; x++) {
-      for (let y = y1; y <= y2; y++) {
-        let i = y * area.width + x
-        let img = area.bg
-        if (x >= 0 && x < area.width && y >= 0 && y < area.height) {
-          let cell = area.cells[i]
-          if (cell.animated && cell.nextTick <= now) {
-            cell.updated = true
-            cell.dirty = true
-          }
-          if (cell.updated) {
-            cell.update(now)
-            cell.dirty = true
-            cell.updated = false
-          }
-          if (!dirty && !cell.dirty) {
-            continue
-          }
-          cell.dirty = false
-          img = cell.img
-        } else {
-          if (!dirty) continue
-          const bordersMap = x >= -1 && x <= area.width && y >= -1 && y <= area.height
-          if (bordersMap) img = area.edge
-        }
-        let ix = 0
-        let iy = 0
-        let iw = tileSize
-        let ih = tileSize
-        let cx = x
-        let cy = y
-        let cw = 1
-        let ch = 1
-        if (y === y1) {
-          iy = py
-          ih = tileSize - py
-          cy += oy
-          ch = 1 - oy
-        } else if (y === y2) {
-          ih = py
-          ch = oy
-        }
-        if (x === x1) {
-          ix = px
-          iw = tileSize - px
-          cx += ox
-          cw = 1 - ox
-        } else if (x === x2) {
-          iw = px
-          cw = ox
-        }
-        if (iw > 0 && ih > 0) {
-          ctx.clearRect(cx, cy, cw, ch)
-          ctx.drawImage(img, ix, iy, iw, ih, cx, cy, cw, ch)
-        }
-      }
-    }
-    for (let i = 0; i < area.entities.length; i++) {
-      let e = area.entities[i]
-      if (e.paint) {
-        for (let j = 0; j < e.sprites.length; j++) {
-          e.sprites[j].animate(now)
-          ctx.drawImage(e.sprites[j].image, e.x, e.y, e.w, e.h)
-        }
-        for (let x = Math.floor(e.x); x <= Math.ceil(e.x); x++) {
-          for (let y = Math.floor(e.y); y <= Math.ceil(e.y); y++) {
-            let cell = area.cellAt(x, y)
-            if (cell === null) {
+    try {
+      for (let x = x1; x <= x2; x++) {
+        for (let y = y1; y <= y2; y++) {
+          let img = area.bg
+          if (x >= 0 && x < area.width && y >= 0 && y < area.height) {
+            const cell = area.cells[y * area.width + x]
+            if (cell.animated && cell.nextTick <= now) {
+              cell.updated = true
+              cell.dirty = true
+            }
+            if (cell.updated) {
+              cell.update(now)
+              cell.dirty = true
+              cell.updated = false
+            }
+            if (!dirty && !cell.dirty) {
               continue
             }
-            for (let j = 0; j < cell.olSprites.length; j++) {
-              ctx.drawImage(cell.olSprites[j].image, x, y, 1, 1)
+            cell.dirty = false
+            img = cell.img
+          } else {
+            if (!dirty) continue
+            const bordersMap = x >= -1 && x <= area.width && y >= -1 && y <= area.height
+            if (bordersMap) img = area.edge
+          }
+          let ix = 0
+          let iy = 0
+          let iw = tileSize
+          let ih = tileSize
+          let cx = x
+          let cy = y
+          let cw = 1
+          let ch = 1
+          if (y === y1) {
+            iy = py
+            ih = tileSize - py
+            cy += oy
+            ch = 1 - oy
+          } else if (y === y2) {
+            ih = py
+            ch = oy
+          }
+          if (x === x1) {
+            ix = px
+            iw = tileSize - px
+            cx += ox
+            cw = 1 - ox
+          } else if (x === x2) {
+            iw = px
+            cw = ox
+          }
+          if (iw > 0 && ih > 0) {
+            ctx.clearRect(cx, cy, cw, ch)
+            ctx.drawImage(img, ix, iy, iw, ih, cx, cy, cw, ch)
+          }
+        }
+      }
+      for (const entity of area.entities) {
+        if (entity.paint) {
+          for (const sprite of entity.sprites) {
+            sprite.animate(now)
+            ctx.drawImage(sprite.image, entity.x, entity.y, entity.w, entity.h)
+          }
+          for (let x = Math.floor(entity.x); x <= Math.ceil(entity.x); x++) {
+            for (let y = Math.floor(entity.y); y <= Math.ceil(entity.y); y++) {
+              const cell = area.cellAt(x, y)
+              if (cell === null) continue
+              for (const overlay of cell.olSprites) {
+                ctx.drawImage(overlay.image, x, y, 1, 1)
+              }
             }
           }
         }
       }
-    }
 
-    dirty = false
-    ctx.translate(x1 + ox, y1 + oy)
+      dirty = false
+    } finally {
+      ctx.restore()
+    }
   }
 
   function mapScene(elapsed: number) {
     now += elapsed
     while (tickNow + tickTime <= now) {
       tickNow += tickTime
-      let direction: string | undefined
+      let direction: Direction | undefined
       for (const name of held.keys()) {
         direction = name
       }
@@ -1162,20 +1053,19 @@ function startRenderer() {
       if (render !== mapScene) break
     }
 
-    for (let i = 0; i < area.entities.length; i++) {
-      let e = area.entities[i]
-      if (e.paint) {
-        let x1 = Math.floor(e.x)
-        let x2 = Math.ceil(e.x)
-        let y1 = Math.floor(e.y)
-        let y2 = Math.ceil(e.y)
+    for (const entity of area.entities) {
+      if (entity.paint) {
+        const x1 = Math.floor(entity.x)
+        const x2 = Math.ceil(entity.x)
+        const y1 = Math.floor(entity.y)
+        const y2 = Math.ceil(entity.y)
         for (let x = x1; x <= x2; x++) {
           for (let y = y1; y <= y2; y++) {
             const cell = area.cellAt(x, y)
             if (cell) cell.dirty = true
           }
         }
-        e.draw?.(now)
+        entity.draw?.(now)
       }
     }
     if (camera.follow !== null) {
@@ -1187,9 +1077,10 @@ function startRenderer() {
     }
     paintMap()
   }
+
   let previousFrame: number | undefined
   function frame(timestamp: number) {
-    const elapsed = Math.min(timestamp - (previousFrame ?? timestamp), 100)
+    const elapsed = Math.max(0, Math.min(timestamp - (previousFrame ?? timestamp), 100))
     previousFrame = timestamp
     render(elapsed)
     requestAnimationFrame(frame)
@@ -1197,55 +1088,39 @@ function startRenderer() {
   requestAnimationFrame(frame)
 }
 
-let init = () => {
-  const grass = makeSprite('grass', now)
-  const clearing = makeSprite('clearing', now)
-  const rough = makeSprite('rough', now)
-  area = new Area([makeSprite('forest', now)], [rough, makeSprite('rock', now)])
-  area.width = 21
-  area.height = 14
-  const encounters = new Map(
-    figureEncounters.map(({ x, y, sprite, text }) => [y * area.width + x, { sprite, text }]),
-  )
-  encounters.set(6 * area.width + 11, {
-    sprite: 'hut',
-    text: 'A trail hut. Its window is warm, but no one answers the door.',
-  })
-  for (let y = 0; y < area.height; y++) {
-    for (let x = 0; x < area.width; x++) {
-      const terrain = Math.random()
-      const encounter = encounters.get(y * area.width + x)
-      // The connected trails leave a clear approach to every Figure and the hut.
-      const onTrail =
-        (y === 5 && x >= 2 && x <= 18) ||
-        (x === 6 && y >= 5 && y <= 10) ||
-        (y === 10 && x >= 6 && x <= 12)
-      const firstTree = x === spawn.x && y === spawn.y + 1
-      const cell = new Cell([terrain < 0.4 ? clearing : terrain < 0.46 ? rough : grass], [])
-      if (encounter) {
-        cell.bgSprites.push(makeSprite(encounter.sprite, now))
-        cell.passable = false
-        cell.entity = new Billboard(encounter.text)
-      } else if (firstTree) {
-        cell.entity = new CuttableTree(cell)
-      } else {
-        if (!onTrail && terrain >= 0.46 && terrain < 0.514) {
-          cell.bgSprites.push(makeSprite('plant', now))
-        }
-        const north = area.cellAt(x, y - 1)
-        if (!onTrail && north && !north.entity && terrain >= 0.514 && terrain < 0.60634) {
-          const tree = terrain < 0.5626 ? 'oak' : 'fen'
-          north.olSprites.push(makeSprite(`${tree}_canopy`, now))
-          cell.bgSprites.push(makeSprite(`${tree}_roots`, now))
-          cell.passable = false
-        }
-        if (!onTrail && cell.passable && Math.random() < 0.08) {
-          cell.entity = new CuttableTree(cell)
-        }
-      }
-      area.cells.push(cell)
-    }
+function init() {
+  const groundSprites = {
+    grass: makeSprite('grass', now),
+    clearing: makeSprite('clearing', now),
+    rough: makeSprite('rough', now),
   }
+  area = new Area([makeSprite('forest', now)], [groundSprites.rough, makeSprite('rock', now)])
+  area.width = AREA_WIDTH
+  area.height = AREA_HEIGHT
+
+  for (const spec of generateMapLayout()) {
+    const cell = new Cell([groundSprites[spec.ground]], [])
+    for (const canopy of spec.canopies) {
+      cell.olSprites.push(makeSprite(`${canopy}_canopy`, now))
+    }
+    if (spec.encounter) {
+      cell.bgSprites.push(makeSprite(spec.encounter.sprite, now))
+      cell.passable = false
+      cell.entity = new Billboard(spec.encounter.text)
+    } else if (spec.cuttableTree) {
+      cell.entity = new CuttableTree(cell)
+    } else {
+      if (spec.plant) {
+        cell.bgSprites.push(makeSprite('plant', now))
+      }
+      if (spec.treeRoots) {
+        cell.bgSprites.push(makeSprite(`${spec.treeRoots}_roots`, now))
+        cell.passable = false
+      }
+    }
+    area.cells.push(cell)
+  }
+
   area.cells.forEach((cell) => cell.init())
   area.init()
   startRenderer()
@@ -1257,27 +1132,7 @@ let init = () => {
     if (document.hidden) clearInput()
   })
 }
-;(window as Window & { pan?: (x: number, y: number) => void }).pan = function (
-  x: number,
-  y: number,
-) {
-  camera.x += x
-  camera.y += y
-  dirty = true
-}
-let kz: { [p: string]: [number, number] } = {
-  i: [0, -0.1],
-  j: [-0.1, 0],
-  k: [0, 0.1],
-  l: [0.1, 0],
-}
-let handlers = map<() => void>({
-  test: () => {
-    dialog(
-      'Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.',
-    )
-  },
-})
+
 function keyDown(e: KeyboardEvent) {
   if (e.ctrlKey || e.altKey || e.metaKey) return
   if (e.target instanceof HTMLButtonElement && (e.key === 'Enter' || e.key === ' ')) return
@@ -1287,16 +1142,11 @@ function keyDown(e: KeyboardEvent) {
     unlockAudio()
     e.preventDefault()
     if (e.repeat) return
-    if (isDirection(name)) holdDirection(k, name)
-    actions.push(name + ':down')
-    handlers.get(name)?.()
-  }
-  if (Object.hasOwn(kz, k)) {
-    camera.x += kz[k][0]
-    camera.y += kz[k][1]
-    dirty = true
+    if (isDirection(name) && !dialogOpen) holdDirection(k, name)
+    actions.push(`${name}:down`)
   }
 }
+
 function keyUp(e: KeyboardEvent) {
   releaseDirection(e.key.length === 1 ? e.key.toLowerCase() : e.key)
 }
@@ -1321,15 +1171,24 @@ function initTouchControls() {
     document.querySelector<HTMLElement>('#touch-controls'),
     'touch controls',
   )
+  controls.addEventListener('contextmenu', (event) => {
+    event.preventDefault()
+  })
   for (const button of controls.querySelectorAll<HTMLButtonElement>('button')) {
     const direction = button.dataset.direction
     if (isDirection(direction)) {
       button.addEventListener('pointerdown', (event) => {
         if (event.button !== 0) return
         unlockAudio()
-        button.setPointerCapture(event.pointerId)
-        holdDirection(`pointer-${event.pointerId}`, direction)
-        actions.push(direction + ':step')
+        try {
+          button.setPointerCapture(event.pointerId)
+        } catch {
+          // Synthetic or unsupported pointer events may reject capture.
+        }
+        if (!dialogOpen) {
+          holdDirection(`pointer-${event.pointerId}`, direction)
+        }
+        actions.push(`${direction}:step`)
       })
       for (const eventName of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
         button.addEventListener(eventName, (event) => {
@@ -1338,24 +1197,34 @@ function initTouchControls() {
       }
       button.addEventListener('click', (event) => {
         // Native keyboard and assistive activation has no pointer press.
-        if (event.detail === 0) actions.push(direction + ':step')
+        if (event.detail === 0) {
+          unlockAudio()
+          actions.push(`${direction}:step`)
+        }
       })
     } else {
       button.addEventListener('click', () => {
+        const action = button.dataset.action
+        if (!action) return
         unlockAudio()
-        actions.push(button.dataset.action + ':down')
+        actions.push(`${action}:down`)
       })
     }
   }
   controls.hidden = false
 }
 
-function clearInput() {
+function clearMovementInput() {
   pressedDirections.clear()
   held.clear()
-  actions.length = 0
   if (camera.follow) camera.follow.queuedTouchStep = null
 }
+
+function clearInput() {
+  clearMovementInput()
+  actions.length = 0
+}
+
 loadSprites()
   .then(init)
   .catch((error: unknown) => {
