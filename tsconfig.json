@@ -4,9 +4,10 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "types": ["node", "vite/client"],
     "lib": ["ES2022", "DOM", "ESNext.Disposable"],
     "strict": true
   },
-  "include": ["web/main.ts", "vite.config.ts"]
+  "include": ["web/**/*.ts", "vite.config.ts"]
 }

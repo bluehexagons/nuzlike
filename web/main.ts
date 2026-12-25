@@ -1,3 +1,5 @@
+import { playSfx, unlockAudio } from './audio.ts'
+
 const tileSize = Math.round(48 * devicePixelRatio)
 const tickTime = 1000 / 60
 function map<T>(entries: Record<string, T>) {
@@ -9,31 +11,6 @@ function required<T>(value: T | null | undefined, description: string): T {
     throw new Error(`Missing ${description}`)
   }
   return value
-}
-
-const sounds = new Map<string, HTMLAudioElement>(
-  (
-    [
-      ['step', new URL('./sfx/step.ogg', import.meta.url), 0.3],
-      ['back', new URL('./sfx/back.wav', import.meta.url), 0.7],
-      ['move', new URL('./sfx/move.wav', import.meta.url), 0.7],
-      ['pick', new URL('./sfx/pick.wav', import.meta.url), 0.7],
-      ['blab', new URL('./sfx/blab.wav', import.meta.url), 0.7],
-    ] as const
-  ).map(([name, url, volume]) => {
-    const audio = new Audio(url.href)
-    audio.volume = volume
-    return [name, audio]
-  }),
-)
-
-function playSfx(name: string) {
-  const audio = sounds.get(name)
-  if (audio) {
-    audio.currentTime = 0
-    // Media support and autoplay policies vary. Sound is optional.
-    void audio.play().catch(() => {})
-  }
 }
 
 const artUrls = {
@@ -1307,6 +1284,7 @@ function keyDown(e: KeyboardEvent) {
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key
   const name = bindings.get(k)
   if (name) {
+    unlockAudio()
     e.preventDefault()
     if (e.repeat) return
     if (isDirection(name)) holdDirection(k, name)
@@ -1348,6 +1326,7 @@ function initTouchControls() {
     if (isDirection(direction)) {
       button.addEventListener('pointerdown', (event) => {
         if (event.button !== 0) return
+        unlockAudio()
         button.setPointerCapture(event.pointerId)
         holdDirection(`pointer-${event.pointerId}`, direction)
         actions.push(direction + ':step')
@@ -1362,7 +1341,10 @@ function initTouchControls() {
         if (event.detail === 0) actions.push(direction + ':step')
       })
     } else {
-      button.addEventListener('click', () => actions.push(button.dataset.action + ':down'))
+      button.addEventListener('click', () => {
+        unlockAudio()
+        actions.push(button.dataset.action + ':down')
+      })
     }
   }
   controls.hidden = false
