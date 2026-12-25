@@ -1,14 +1,16 @@
 # Nuzlike
 
-Nuzlike started in 2016 as a monster-catching game with permadeath and became a Canvas 2D tech demo. Explore a randomly generated map, meet Figures, and cut small trees to clear a path. The renderer uses layered sprites and selectively redraws changed tiles.
+Nuzlike started in 2016 as a monster-catching game with permadeath and became a Canvas 2D tech demo. Explore a five-region map across trails, wooden bridges, and a shimmering brook, meet wandering Figures, forage berry bushes, and cut small saplings to open shortcuts and hidden glades. The renderer uses layered sprites and selectively redraws changed tiles.
 
 [Play Nuzlike on GitHub Pages](https://bluehexagons.github.io/nuzlike/).
 
 ## Controls
 
-- **WASD** and the arrow keys move. **W**, **S**, **↑**, and **↓** select dialog choices.
+- **WASD** and the arrow keys move. Hold **Shift** to jog. **W**, **S**, **↑**, and **↓** select dialog choices.
 - **E** or **Enter** interacts and advances dialog.
-- **Esc** or **Backspace** dismisses dialog.
+- **M** toggles the world map overlay.
+- **Esc** or **Backspace** dismisses dialogs and the world map.
+- Use the top HUD bar to track your current region, discovered Figures, and foraged berries, or to toggle the map and sound.
 - On touchscreens, tap a direction for one step or hold it to keep moving. Use **Interact** to advance or confirm dialog and **Back** to dismiss it.
 
 ## Development
@@ -34,4 +36,4 @@ Pushes to `main` run the checks, build the site, and deploy to GitHub Pages. Mai
 
 ## Artwork
 
-The SVGs in `web/art/` come from Figure Game Prototype and are dedicated to the public domain under **CC0 1.0 Universal**. The [artwork notice](web/public/artwork-license.txt) lists the source revision and files. `web/sfx/` holds the existing sound effects.
+The core character, Figure, tree, rock, grass, forest floor, and hut SVGs in `web/art/` come from Figure Game Prototype and are dedicated to the public domain under **CC0 1.0 Universal**; the [artwork notice](web/public/artwork-license.txt) lists the exact source revision and files. Additional matching terrain and landmark SVGs (trails, brook water, bridges, signposts, cairns, berry bushes, wildflowers, and campfire) live alongside them in `web/art/`. `web/sfx/` holds the WAV sound effects.

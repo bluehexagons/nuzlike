@@ -19,6 +19,7 @@ function getAudioContextConstructor(): AudioContextConstructor | null {
 
 let audioContext: AudioContext | null = null
 let webAudioUnavailable = false
+let muted = false
 const decodedBuffers = new Map<SfxName, AudioBuffer>()
 const pendingDecodes = new Map<SfxName, Promise<AudioBuffer | null>>()
 const fallbackElements = new Map<SfxName, HTMLAudioElement>()
@@ -87,7 +88,16 @@ function playFallback(name: SfxName) {
   void audio.play().catch(() => {})
 }
 
+export function isMuted(): boolean {
+  return muted
+}
+
+export function setMuted(next: boolean) {
+  muted = next
+}
+
 export function unlockAudio() {
+  if (muted) return
   const ctx = ensureAudioContext()
   if (!ctx) return
   if (ctx.state === 'suspended') {
@@ -99,6 +109,7 @@ export function unlockAudio() {
 }
 
 export function playSfx(name: SfxName) {
+  if (muted) return
   const ctx = ensureAudioContext()
   if (!ctx) {
     playFallback(name)

@@ -1,4 +1,4 @@
-import { playSfx, unlockAudio } from './audio.ts'
+import { isMuted, playSfx, setMuted, unlockAudio } from './audio.ts'
 import { computeChoiceBoxLayout, computeDialogLayout, wrapDialogText } from './dialog.ts'
 import {
   cloneSprite,
@@ -11,11 +11,24 @@ import {
 import {
   AREA_HEIGHT,
   AREA_WIDTH,
+  clampCamera,
   computeCameraViewport,
   computeTileSize,
-  FIGURE_ENCOUNTERS,
+  FIGURE_SPAWNS,
+  FIGURE_SPECIES_LIST,
   generateMapLayout,
+  getRegionAt,
+  isBridge,
+  isOnTrail,
+  REGIONS,
   SPAWN,
+  TOTAL_BERRY_BUSHES,
+  VIEWPORT_HEIGHT,
+  VIEWPORT_WIDTH,
+  type CellLayout,
+  type FigureSpawnSpec,
+  type FigureSpecies,
+  type RegionId,
 } from './world.ts'
 
 const tileSize = computeTileSize(globalThis.devicePixelRatio ?? 1)
@@ -35,14 +48,22 @@ function required<T>(value: T | null | undefined, description: string): T {
 const artUrls = {
   grass: new URL('./art/grass.svg', import.meta.url),
   forest: new URL('./art/forest_floor.svg', import.meta.url),
+  trail: new URL('./art/trail.svg', import.meta.url),
+  water: new URL('./art/water_motion.svg', import.meta.url),
+  bridge: new URL('./art/bridge.svg', import.meta.url),
   rock: new URL('./art/heights_rock.svg', import.meta.url),
   oak: new URL('./art/oak_tree.svg', import.meta.url),
   fen: new URL('./art/fen_tree.svg', import.meta.url),
   rowan: new URL('./art/rowan_motion.svg', import.meta.url),
   hut: new URL('./art/hut.svg', import.meta.url),
+  signpost: new URL('./art/signpost.svg', import.meta.url),
+  cairn: new URL('./art/cairn.svg', import.meta.url),
+  berryBush: new URL('./art/berry_bush.svg', import.meta.url),
+  wildflowers: new URL('./art/wildflowers.svg', import.meta.url),
+  campfire: new URL('./art/campfire_motion.svg', import.meta.url),
 }
 
-const figureArtUrls: Record<string, URL> = {
+const figureArtUrls: Record<FigureSpecies, URL> = {
   budmole: new URL('./art/forest_budmole_motion.svg', import.meta.url),
   mothwisp: new URL('./art/forest_mothwisp_motion.svg', import.meta.url),
   fernlet: new URL('./art/starter_fernlet_motion.svg', import.meta.url),
@@ -126,20 +147,42 @@ function registerSprite(name: string, image: HTMLCanvasElement, frames?: Frame[]
 }
 
 async function loadSprites() {
-  const [grass, forest, rock, oak, fen, rowan, hut, figureSheets] = await Promise.all([
+  const [
+    grass,
+    forest,
+    trail,
+    water,
+    bridge,
+    rock,
+    oak,
+    fen,
+    rowan,
+    hut,
+    signpost,
+    cairn,
+    berryBush,
+    wildflowers,
+    campfire,
+    figureSheets,
+  ] = await Promise.all([
     loadArt(artUrls.grass),
     loadArt(artUrls.forest),
+    loadArt(artUrls.trail),
+    loadArt(artUrls.water),
+    loadArt(artUrls.bridge),
     loadArt(artUrls.rock),
     loadArt(artUrls.oak),
     loadArt(artUrls.fen),
     loadArt(artUrls.rowan),
     loadArt(artUrls.hut),
-    Promise.all(
-      FIGURE_ENCOUNTERS.map((figure) =>
-        loadArt(required(figureArtUrls[figure.sprite], `figure artwork "${figure.sprite}"`)),
-      ),
-    ),
+    loadArt(artUrls.signpost),
+    loadArt(artUrls.cairn),
+    loadArt(artUrls.berryBush),
+    loadArt(artUrls.wildflowers),
+    loadArt(artUrls.campfire),
+    Promise.all(FIGURE_SPECIES_LIST.map((species) => loadArt(figureArtUrls[species]))),
   ])
+
   const clearing = drawArt(grass, { width: 1, height: 1 })
   const rough = drawArt(forest)
   const roughContext = required(rough.getContext('2d'), 'rough ground canvas context')
@@ -157,14 +200,44 @@ async function loadSprites() {
     roughPixels.data.set(isBackground ? clearingBase : forestBase, offset)
   }
   roughContext.putImageData(roughPixels, 0, 0)
+
   registerSprite('clearing', clearing)
   registerSprite('rough', rough)
   registerSprite('grass', drawArt(grass))
   registerSprite('forest', drawArt(forest))
+  registerSprite('trail', drawArt(trail))
+  registerSprite('bridge', drawArt(bridge))
+
+  const waterFrames = [0, 1].map((column) => ({
+    image: drawArt(water, { x: column * 32, width: 32 }),
+    duration: 550,
+  }))
+  registerSprite('water', waterFrames[0].image, waterFrames)
+
+  const wildflowerFrames = [0, 1].map((column) => ({
+    image: drawArt(wildflowers, { x: column * 32, width: 32 }),
+    duration: 780,
+  }))
+  registerSprite('wildflowers', wildflowerFrames[0].image, wildflowerFrames)
+
+  const campfireFrames = [0, 1].map((column) => ({
+    image: drawArt(campfire, { x: column * 32, width: 32, scale: 0.9, offsetY: 0.06 }),
+    duration: 220,
+  }))
+  registerSprite('campfire', campfireFrames[0].image, campfireFrames)
+
   registerSprite('plant', drawArt(oak, { height: 32, scale: 0.34, offsetY: 0.22 }))
   registerSprite('rock', drawArt(rock, { scale: 0.95 }))
   registerSprite('tree', drawArt(oak, { scale: 0.67, offsetY: 0.12 }))
   registerSprite('hut', drawArt(hut))
+  registerSprite('signpost', drawArt(signpost, { scale: 0.88, offsetY: 0.06 }))
+  registerSprite('cairn', drawArt(cairn, { scale: 0.88, offsetY: 0.06 }))
+  registerSprite('berry_bush', drawArt(berryBush, { x: 0, width: 32, scale: 0.88, offsetY: 0.06 }))
+  registerSprite(
+    'berry_bush_picked',
+    drawArt(berryBush, { x: 32, width: 32, scale: 0.88, offsetY: 0.06 }),
+  )
+
   for (const [name, source] of [
     ['oak', oak],
     ['fen', fen],
@@ -196,17 +269,37 @@ async function loadSprites() {
       { image: poses[0], duration: 60 },
       { image: poses[2], duration: 165 },
     ]
+    const jog = [
+      { image: poses[0], duration: 40 },
+      { image: poses[1], duration: 105 },
+      { image: poses[0], duration: 40 },
+      { image: poses[2], duration: 105 },
+    ]
     registerSprite(`rowan_${name}`, poses[0])
     registerSprite(`rowan_w_${name}`, poses[0], walk)
+    registerSprite(`rowan_r_${name}`, poses[0], jog)
   }
 
-  for (const [index, figure] of FIGURE_ENCOUNTERS.entries()) {
+  for (const [index, species] of FIGURE_SPECIES_LIST.entries()) {
     const sheet = figureSheets[index]
-    const frames = [0, 1].map((column) => ({
-      image: drawArt(sheet, { x: column * 32, width: 32, scale: 0.82, offsetY: 0.08 }),
-      duration: column === 0 ? 800 + index * 130 : 180,
-    }))
-    registerSprite(figure.sprite, frames[0].image, frames)
+    for (const flip of [false, true]) {
+      const suffix = flip ? '_flip' : ''
+      const poses = [0, 1, 2, 3].map((column) =>
+        drawArt(sheet, { x: column * 32, width: 32, scale: 0.84, offsetY: 0.08, flip }),
+      )
+      const idleFrames = [
+        { image: poses[0], duration: 760 + index * 120 },
+        { image: poses[1], duration: 220 },
+      ]
+      const walkFrames = [
+        { image: poses[0], duration: 75 },
+        { image: poses[2], duration: 185 },
+        { image: poses[0], duration: 75 },
+        { image: poses[3], duration: 185 },
+      ]
+      registerSprite(`${species}_idle${suffix}`, poses[0], idleFrames)
+      registerSprite(`${species}_walk${suffix}`, poses[0], walkFrames)
+    }
   }
 }
 
@@ -266,7 +359,7 @@ class Cell {
   bgAnim: Sprite | null = null
   bgSprites: Sprite[] // considered safe to cache
   fgSprites: Sprite[] // not safe to cache
-  olSprites: Sprite[] = [] // overlay sprites.. drawn above foreground and moving entities
+  olSprites: Sprite[] = [] // overlay sprites drawn above foreground and moving entities
   updated = true
   dirty = true
   bg!: HTMLCanvasElement
@@ -276,10 +369,12 @@ class Cell {
   nextTick = Infinity
   passable = true
   entity: Entity | null = null
+  layout: CellLayout
 
-  constructor(bg: Sprite[], fg: Sprite[]) {
+  constructor(bg: Sprite[], fg: Sprite[], layout: CellLayout) {
     this.bgSprites = bg
     this.fgSprites = fg
+    this.layout = layout
   }
 
   refresh() {
@@ -350,6 +445,7 @@ const dMap = {
   right: [1, 0],
 } as const
 type Direction = keyof typeof dMap
+const directionList: readonly Direction[] = ['up', 'left', 'down', 'right']
 
 function isDirection(action: string | undefined): action is Direction {
   return action !== undefined && Object.hasOwn(dMap, action)
@@ -389,6 +485,30 @@ const playerActions = map<(p: Player, t: number) => void>({
   },
 })
 
+const discoveredSpecies = new Set<FigureSpecies>()
+let berriesPicked = 0
+let currentRegion: RegionId = getRegionAt(SPAWN.x, SPAWN.y)
+let regionBannerTimer = 0
+let regionBannerName = REGIONS[currentRegion].name
+let regionBannerSubtitle = REGIONS[currentRegion].subtitle
+
+function updateHud() {
+  const regionEl = document.querySelector<HTMLElement>('#hud-region')
+  const figuresEl = document.querySelector<HTMLElement>('#hud-figures')
+  const berriesEl = document.querySelector<HTMLElement>('#hud-berries')
+  const mapBtn = document.querySelector<HTMLButtonElement>('#hud-map')
+  const muteBtn = document.querySelector<HTMLButtonElement>('#hud-mute')
+  if (regionEl) regionEl.textContent = REGIONS[currentRegion].name
+  if (figuresEl)
+    figuresEl.textContent = `Figures ${discoveredSpecies.size}/${FIGURE_SPECIES_LIST.length}`
+  if (berriesEl) berriesEl.textContent = `Berries ${berriesPicked}/${TOTAL_BERRY_BUSHES}`
+  if (mapBtn) mapBtn.setAttribute('aria-pressed', String(mapOpen))
+  if (muteBtn) {
+    muteBtn.setAttribute('aria-pressed', String(isMuted()))
+    muteBtn.textContent = isMuted() ? 'Muted' : 'Sound'
+  }
+}
+
 class Player implements Entity {
   sprites: Sprite[] = []
   paint = false
@@ -420,12 +540,15 @@ class Player implements Entity {
     if (!this.paint) {
       return
     }
+    const previous = area.cellAt(this.cx, this.cy)
+    if (previous) previous.dirty = true
     const cell = required(area.cellAt(this.x, this.y), 'player cell')
     this.cell = cell
     this.cutoff = cell.fgSprites.length
     this.paint = false
     cell.fgSprites.push(...this.sprites)
     cell.refresh()
+    cell.dirty = true
   }
 
   setSprite(s: string, t = now) {
@@ -478,9 +601,11 @@ class Player implements Entity {
       const cell = required(this.cell, 'player cell')
       cell.fgSprites.length = this.cutoff
       cell.refresh()
+      cell.dirty = true
       this.cell = null
     }
-    this.setSprite(`${this.sprite}_w_${this.facing}`, t)
+    const mode = sprinting ? 'r' : 'w'
+    this.setSprite(`${this.sprite}_${mode}_${this.facing}`, t)
     this.step = this.sprites[0].progress(t) >= 0.5
     this.sprites[0].loop = false
     this.moving = true
@@ -497,11 +622,14 @@ class Player implements Entity {
       }
     }
     if (this.moving && this.sprites[0].progress(t) >= (this.step ? 1 : 0.5)) {
+      const prevCell = area.cellAt(this.cx, this.cy)
+      if (prevCell) prevCell.dirty = true
       this.x = this.cx = this.dx
       this.y = this.cy = this.dy
       this.moving = false
 
       playSfx('step')
+      checkRegionChange(this.x, this.y)
       const nextDirection = this.queuedTouchStep ?? this.queueTurn
       const immediate = this.queuedTouchStep !== null
       this.queuedTouchStep = null
@@ -539,6 +667,163 @@ class Player implements Entity {
   }
 }
 
+class WanderingFigure implements Entity {
+  readonly spec: FigureSpawnSpec
+  sprites: Sprite[] = []
+  paint = false
+  x: number
+  y: number
+  cx: number
+  cy: number
+  dx: number
+  dy: number
+  w = 1
+  h = 1
+  facingLeft = false
+  moving = false
+  cell: Cell | null = null
+  prevCell: Cell | null = null
+  nextWanderAt: number
+
+  constructor(spec: FigureSpawnSpec, initialDelay: number) {
+    this.spec = spec
+    this.x = this.cx = this.dx = spec.x
+    this.y = this.cy = this.dy = spec.y
+    this.nextWanderAt = initialDelay
+  }
+
+  private idleSpriteName() {
+    return `${this.spec.species}_idle${this.facingLeft ? '_flip' : ''}`
+  }
+
+  private walkSpriteName() {
+    return `${this.spec.species}_walk${this.facingLeft ? '_flip' : ''}`
+  }
+
+  init() {
+    const cell = required(area.cellAt(this.x, this.y), 'figure cell')
+    this.cell = cell
+    cell.passable = false
+    cell.entity = this
+    this.sprites[0] = makeSprite(this.idleSpriteName(), now)
+    cell.fgSprites.push(this.sprites[0])
+    cell.refresh()
+  }
+
+  interact() {
+    if (!discoveredSpecies.has(this.spec.species)) {
+      discoveredSpecies.add(this.spec.species)
+      updateHud()
+      const suffix =
+        discoveredSpecies.size === FIGURE_SPECIES_LIST.length
+          ? '\nYou have logged all 5 Figures in your field notes!'
+          : ''
+      dialog(`${this.spec.text}\n${this.spec.journalNote}${suffix}`)
+      return
+    }
+    dialog(this.spec.text)
+  }
+
+  tick = (t: number) => {
+    if (this.moving) {
+      if (this.sprites[0].progress(t) >= 0.5) {
+        if (this.prevCell) {
+          this.prevCell.passable = true
+          this.prevCell.entity = null
+          this.prevCell.dirty = true
+          this.prevCell = null
+        }
+        this.x = this.cx = this.dx
+        this.y = this.cy = this.dy
+        this.moving = false
+        this.paint = false
+        const dest = required(area.cellAt(this.x, this.y), 'figure destination cell')
+        this.cell = dest
+        this.sprites[0] = makeSprite(this.idleSpriteName(), t)
+        dest.fgSprites.push(this.sprites[0])
+        dest.refresh()
+        dest.dirty = true
+        this.nextWanderAt = t + 2200 + Math.random() * 2600
+      }
+      return
+    }
+
+    if (this.spec.wanderRadius <= 0 || t < this.nextWanderAt) {
+      return
+    }
+
+    const player = camera.follow
+    if (player) {
+      const dist = Math.abs(player.x - this.x) + Math.abs(player.y - this.y)
+      if (dist <= 2.2) {
+        this.nextWanderAt = t + 1100
+        return
+      }
+    }
+
+    const candidates: Array<{ dir: Direction; nx: number; ny: number; cell: Cell }> = []
+    for (const dir of directionList) {
+      const [ox, oy] = dMap[dir]
+      const nx = this.x + ox
+      const ny = this.y + oy
+      if (Math.abs(nx - this.spec.x) + Math.abs(ny - this.spec.y) > this.spec.wanderRadius) {
+        continue
+      }
+      if (isOnTrail(nx, ny) || isBridge(nx, ny)) continue
+      if (
+        player &&
+        ((Math.round(player.x) === nx && Math.round(player.y) === ny) ||
+          (player.dx === nx && player.dy === ny))
+      ) {
+        continue
+      }
+      const dest = area.cellAt(nx, ny)
+      if (dest && dest.passable && dest.entity === null && dest.fgSprites.length === 0) {
+        candidates.push({ dir, nx, ny, cell: dest })
+      }
+    }
+
+    if (candidates.length === 0) {
+      this.nextWanderAt = t + 1800 + Math.random() * 1400
+      return
+    }
+
+    const chosen = candidates[Math.floor(Math.random() * candidates.length)]
+    if (chosen.nx < this.x) this.facingLeft = true
+    else if (chosen.nx > this.x) this.facingLeft = false
+
+    const currentCell = required(this.cell, 'figure current cell')
+    const spriteIndex = currentCell.fgSprites.indexOf(this.sprites[0])
+    if (spriteIndex !== -1) {
+      currentCell.fgSprites.splice(spriteIndex, 1)
+    }
+    currentCell.refresh()
+    currentCell.dirty = true
+
+    this.prevCell = currentCell
+    this.cell = null
+    chosen.cell.passable = false
+    chosen.cell.entity = this
+
+    this.cx = this.x
+    this.cy = this.y
+    this.dx = chosen.nx
+    this.dy = chosen.ny
+    this.sprites[0] = makeSprite(this.walkSpriteName(), t)
+    this.sprites[0].loop = false
+    this.paint = true
+    this.moving = true
+  }
+
+  draw = (t: number) => {
+    if (this.moving) {
+      const progress = Math.max(0, Math.min(this.sprites[0].progress(t) * 2, 1))
+      this.x = this.cx + (this.dx - this.cx) * progress
+      this.y = this.cy + (this.dy - this.cy) * progress
+    }
+  }
+}
+
 abstract class Interactable implements Entity {
   sprites: Sprite[] = []
   paint = false
@@ -559,6 +844,41 @@ class Billboard extends Interactable {
 
   interact() {
     dialog(this.text)
+  }
+}
+
+class BerryBush extends Interactable {
+  readonly cell: Cell
+  readonly text: string
+  picked = false
+
+  constructor(cell: Cell, text: string) {
+    super()
+    this.cell = cell
+    this.text = text
+    cell.fgSprites.push(makeSprite('berry_bush', now))
+    cell.passable = false
+  }
+
+  interact() {
+    if (this.picked) {
+      dialog('The berry bush has already been picked clean. Fresh berries will ripen later.')
+      return
+    }
+    dialog(this.text, {
+      choice: ['YES', 'NO'],
+      callback: (selected) => {
+        if (selected === 0) {
+          this.picked = true
+          berriesPicked++
+          updateHud()
+          this.cell.fgSprites.length = 0
+          this.cell.fgSprites.push(makeSprite('berry_bush_picked', now))
+          this.cell.update(now)
+          this.cell.dirty = true
+        }
+      },
+    })
   }
 }
 
@@ -600,6 +920,7 @@ class Area {
   bg!: HTMLCanvasElement
   edge!: HTMLCanvasElement
   entities: Entity[] = []
+  figures: WanderingFigure[] = []
 
   constructor(bgSprites: Sprite[], edgeSprites: Sprite[]) {
     this.bgSprites = bgSprites
@@ -616,9 +937,25 @@ class Area {
   init() {
     this.bg = getBG(this.bgSprites)
     this.edge = getBG(this.edgeSprites)
+    for (const [index, spec] of FIGURE_SPAWNS.entries()) {
+      const figure = new WanderingFigure(spec, 1600 + index * 470)
+      figure.init()
+      this.entities.push(figure)
+      this.figures.push(figure)
+    }
     const player = new Player(SPAWN.x, SPAWN.y)
     player.init()
     camera.follow = player
+    const clamped = clampCamera(
+      player.x,
+      player.y + 0.5,
+      camera.width,
+      camera.height,
+      this.width,
+      this.height,
+    )
+    camera.x = clamped.x
+    camera.y = clamped.y
     this.entities.push(player)
   }
 }
@@ -626,10 +963,10 @@ class Area {
 let area: Area
 
 const camera = {
-  x: 9,
-  y: 9,
-  width: AREA_WIDTH,
-  height: AREA_HEIGHT,
+  x: SPAWN.x as number,
+  y: (SPAWN.y + 0.5) as number,
+  width: VIEWPORT_WIDTH,
+  height: VIEWPORT_HEIGHT,
   follow: null as Player | null,
 }
 
@@ -649,22 +986,53 @@ const bindings = map<string>({
   Enter: 'interact',
   Backspace: 'back',
   Escape: 'back',
+  m: 'map',
 })
 
 let dirty = true
 let tickNow = 0
 let dialogOpen = false
+let mapOpen = false
+let sprinting = false
 
 interface DialogOptions {
   choice?: string[]
   callback?: (selected: number) => void
 }
 let dialog: (text: string, options?: DialogOptions) => void
+let toggleWorldMap: () => void = () => {}
 
 function announceStatus(message: string) {
   const region = document.querySelector<HTMLElement>('#dialog-status')
   if (!region || region.textContent === message) return
   region.textContent = message
+}
+
+function checkRegionChange(x: number, y: number) {
+  const next = getRegionAt(Math.round(x), Math.round(y))
+  if (next === currentRegion) return
+  currentRegion = next
+  const info = REGIONS[next]
+  regionBannerName = info.name
+  regionBannerSubtitle = info.subtitle
+  regionBannerTimer = 2600
+  updateHud()
+  if (!dialogOpen && !mapOpen) {
+    announceStatus(`Entered ${info.name}: ${info.subtitle}`)
+  }
+}
+
+function markEntityBoundsDirty(entity: Entity) {
+  const x1 = Math.floor(entity.x)
+  const x2 = Math.ceil(entity.x)
+  const y1 = Math.floor(entity.y)
+  const y2 = Math.ceil(entity.y)
+  for (let x = x1; x <= x2; x++) {
+    for (let y = y1; y <= y2; y++) {
+      const cell = area.cellAt(x, y)
+      if (cell) cell.dirty = true
+    }
+  }
 }
 
 function startRenderer() {
@@ -692,6 +1060,8 @@ function startRenderer() {
   let textElapsed = 0
   let blabElapsed = blabDelay
   let animating = true
+  let mapOverlayElapsed = 0
+  let bannerDirty = false
 
   function withPixelSpace(draw: () => void) {
     ctx.save()
@@ -802,6 +1172,238 @@ function startRenderer() {
       paintChoiceBox()
       announceStatus(`Selected option: ${choice[selected]}`)
     }
+  }
+
+  function paintRegionBanner() {
+    if (regionBannerTimer <= 0) return
+    const alpha = regionBannerTimer < 450 ? regionBannerTimer / 450 : 1
+    withPixelSpace(() => {
+      const padX = Math.round(tileSize * 0.35)
+      const padY = Math.round(tileSize * 0.22)
+      const titleFont = Math.round(tileSize * 0.44)
+      const subFont = Math.round(tileSize * 0.28)
+      const gap = Math.round(tileSize * 0.1)
+      ctx.font = `600 ${titleFont}px system-ui, sans-serif`
+      const titleW = ctx.measureText(regionBannerName).width
+      ctx.font = `${subFont}px system-ui, sans-serif`
+      const subW = ctx.measureText(regionBannerSubtitle).width
+      const boxW = Math.ceil(Math.max(titleW, subW) + padX * 2)
+      const boxH = padY * 2 + titleFont + gap + subFont
+      const x = Math.round(tileSize * 0.3)
+      const y = Math.round(tileSize * 0.3)
+
+      ctx.globalAlpha = alpha
+      ctx.fillStyle = 'rgba(21, 25, 19, 0.88)'
+      ctx.fillRect(x, y, boxW, boxH)
+      ctx.strokeStyle = '#788469'
+      ctx.lineWidth = Math.max(2, Math.round(tileSize * 0.05))
+      ctx.strokeRect(x, y, boxW, boxH)
+
+      ctx.textBaseline = 'top'
+      ctx.fillStyle = '#ecdcb4'
+      ctx.font = `600 ${titleFont}px system-ui, sans-serif`
+      ctx.fillText(regionBannerName, x + padX, y + padY)
+      ctx.fillStyle = '#ced6a0'
+      ctx.font = `${subFont}px system-ui, sans-serif`
+      ctx.fillText(regionBannerSubtitle, x + padX, y + padY + titleFont + gap)
+    })
+  }
+
+  function paintWorldMap() {
+    withPixelSpace(() => {
+      const w = canvas.width
+      const h = canvas.height
+      ctx.fillStyle = 'rgba(21, 25, 19, 0.9)'
+      ctx.fillRect(0, 0, w, h)
+
+      const cellPx = Math.floor(Math.min((w * 0.82) / area.width, (h * 0.72) / area.height))
+      const mapW = cellPx * area.width
+      const mapH = cellPx * area.height
+      const originX = Math.floor((w - mapW) / 2)
+      const originY = Math.floor((h - mapH) / 2) + Math.round(tileSize * 0.15)
+      const framePad = Math.round(tileSize * 0.25)
+
+      ctx.fillStyle = '#1d241b'
+      ctx.fillRect(originX - framePad, originY - framePad, mapW + framePad * 2, mapH + framePad * 2)
+      ctx.strokeStyle = '#788469'
+      ctx.lineWidth = Math.max(2, Math.round(tileSize * 0.06))
+      ctx.strokeRect(
+        originX - framePad,
+        originY - framePad,
+        mapW + framePad * 2,
+        mapH + framePad * 2,
+      )
+
+      const titleFont = Math.round(tileSize * 0.48)
+      const metaFont = Math.round(tileSize * 0.3)
+      ctx.textBaseline = 'bottom'
+      ctx.font = `600 ${titleFont}px system-ui, sans-serif`
+      ctx.fillStyle = '#ecdcb4'
+      ctx.fillText(
+        `World Map — ${REGIONS[currentRegion].name}`,
+        originX - framePad,
+        originY - framePad - Math.round(tileSize * 0.15),
+      )
+
+      ctx.font = `${metaFont}px system-ui, sans-serif`
+      ctx.fillStyle = '#ced6a0'
+      const summary = `Figures ${discoveredSpecies.size}/${FIGURE_SPECIES_LIST.length}  ·  Berries ${berriesPicked}/${TOTAL_BERRY_BUSHES}`
+      const summaryW = ctx.measureText(summary).width
+      ctx.fillText(
+        summary,
+        originX + mapW + framePad - summaryW,
+        originY - framePad - Math.round(tileSize * 0.18),
+      )
+
+      for (let y = 0; y < area.height; y++) {
+        for (let x = 0; x < area.width; x++) {
+          const cell = area.cells[y * area.width + x]
+          const spec = cell.layout
+          let color = '#365340'
+          if (spec.ground === 'water') color = '#6c9c9c'
+          else if (spec.ground === 'bridge') color = '#c4a36c'
+          else if (spec.ground === 'trail') color = '#a17d50'
+          else if (spec.ground === 'forest') color = '#263f36'
+          else if (spec.ground === 'rough') color = '#4a5149'
+          else if (spec.ground === 'clearing') color = '#56774f'
+          if (spec.rock) color = '#a2afa0'
+          else if (spec.treeRoots) color = '#20352f'
+          else if (cell.entity instanceof CuttableTree) color = '#829766'
+          ctx.fillStyle = color
+          ctx.fillRect(originX + x * cellPx, originY + y * cellPx, cellPx, cellPx)
+
+          if (cell.entity instanceof BerryBush && !cell.entity.picked) {
+            ctx.fillStyle = '#e39550'
+            ctx.fillRect(
+              originX + x * cellPx + Math.floor(cellPx * 0.2),
+              originY + y * cellPx + Math.floor(cellPx * 0.2),
+              Math.max(2, Math.ceil(cellPx * 0.6)),
+              Math.max(2, Math.ceil(cellPx * 0.6)),
+            )
+          } else if (spec.prop?.kind === 'hut' || spec.prop?.kind === 'campfire') {
+            ctx.fillStyle = '#f1d398'
+            ctx.fillRect(originX + x * cellPx, originY + y * cellPx, cellPx, cellPx)
+          } else if (spec.prop?.kind === 'signpost' || spec.prop?.kind === 'cairn') {
+            ctx.fillStyle = '#ced6a0'
+            ctx.fillRect(
+              originX + x * cellPx + Math.floor(cellPx * 0.25),
+              originY + y * cellPx + Math.floor(cellPx * 0.25),
+              Math.max(2, Math.ceil(cellPx * 0.5)),
+              Math.max(2, Math.ceil(cellPx * 0.5)),
+            )
+          }
+        }
+      }
+
+      // Live Figures
+      ctx.fillStyle = '#bedacc'
+      for (const figure of area.figures) {
+        const fx = originX + Math.round(figure.x * cellPx)
+        const fy = originY + Math.round(figure.y * cellPx)
+        ctx.fillRect(fx, fy, cellPx, cellPx)
+      }
+
+      // Region labels
+      const labelFont = Math.max(10, Math.round(tileSize * 0.27))
+      ctx.font = `600 ${labelFont}px system-ui, sans-serif`
+      ctx.textBaseline = 'middle'
+      const labels: Array<{ text: string; tx: number; ty: number }> = [
+        { text: 'Mossy Oak Woods', tx: 14, ty: 3 },
+        { text: "Rowan's Clearing", tx: 12, ty: 17.5 },
+        { text: 'Whispering Fen', tx: 12, ty: 32.5 },
+        { text: 'Sunstone Ridge', tx: 40, ty: 4 },
+        { text: 'Ember Meadow', tx: 41, ty: 20 },
+      ]
+      for (const { text, tx, ty } of labels) {
+        const lx = originX + tx * cellPx
+        const ly = originY + ty * cellPx
+        const lw = ctx.measureText(text).width
+        ctx.fillStyle = 'rgba(21, 25, 19, 0.75)'
+        ctx.fillRect(lx - lw / 2 - 4, ly - labelFont * 0.65, lw + 8, labelFont * 1.3)
+        ctx.fillStyle = '#f2f4ef'
+        ctx.fillText(text, lx - lw / 2, ly)
+      }
+
+      // Pulsing player marker
+      const player = camera.follow
+      if (player) {
+        const pulse = Math.sin(mapOverlayElapsed / 220) > -0.2
+        const px = originX + Math.round(player.x * cellPx)
+        const py = originY + Math.round(player.y * cellPx)
+        ctx.fillStyle = '#20352f'
+        ctx.fillRect(px - 2, py - 2, cellPx + 4, cellPx + 4)
+        ctx.fillStyle = pulse ? '#ffffff' : '#f1d398'
+        ctx.fillRect(px, py, cellPx, cellPx)
+      }
+
+      // Compact legend + hint
+      const legendY = originY + mapH + framePad + Math.round(tileSize * 0.25)
+      ctx.font = `${metaFont}px system-ui, sans-serif`
+      ctx.textBaseline = 'top'
+      const legendItems: Array<{ color: string; label: string }> = [
+        { color: '#ffffff', label: 'You' },
+        { color: '#bedacc', label: 'Figures' },
+        { color: '#e39550', label: 'Berries' },
+        { color: '#f1d398', label: 'Camp / Hut' },
+        { color: '#829766', label: 'Sapling' },
+      ]
+      let cursorX = originX - framePad
+      const swatch = Math.max(8, Math.round(metaFont * 0.72))
+      for (const item of legendItems) {
+        ctx.fillStyle = item.color
+        ctx.fillRect(cursorX, legendY + Math.round((metaFont - swatch) / 2), swatch, swatch)
+        ctx.fillStyle = '#f2f4ef'
+        ctx.fillText(item.label, cursorX + swatch + 6, legendY)
+        cursorX += swatch + 6 + ctx.measureText(item.label).width + Math.round(tileSize * 0.4)
+      }
+      const closeHint = 'M or Esc to close'
+      ctx.fillStyle = '#a2afa0'
+      ctx.fillText(closeHint, originX + mapW + framePad - ctx.measureText(closeHint).width, legendY)
+    })
+  }
+
+  function mapOverlayScene(elapsed: number) {
+    mapOverlayElapsed += elapsed
+    for (const action of actions) {
+      if (action === 'map:down' || action === 'back:down' || action === 'interact:down') {
+        closeWorldMap()
+        return
+      }
+    }
+    actions.length = 0
+    paintWorldMap()
+  }
+
+  function openWorldMap() {
+    if (dialogOpen || mapOpen) return
+    mapOpen = true
+    mapOverlayElapsed = 0
+    clearMovementInput()
+    actions.length = 0
+    render = mapOverlayScene
+    updateHud()
+    playSfx('move')
+    announceStatus(
+      `World map opened. Currently in ${REGIONS[currentRegion].name}. ${discoveredSpecies.size} of ${FIGURE_SPECIES_LIST.length} Figures discovered.`,
+    )
+    paintWorldMap()
+  }
+
+  function closeWorldMap() {
+    if (!mapOpen) return
+    mapOpen = false
+    dirty = true
+    actions.length = 0
+    render = mapScene
+    updateHud()
+    playSfx('back')
+    announceStatus('')
+  }
+
+  toggleWorldMap = () => {
+    if (dialogOpen) return
+    if (mapOpen) closeWorldMap()
+    else openWorldMap()
   }
 
   function textScene(elapsed: number) {
@@ -916,6 +1518,10 @@ function startRenderer() {
   }
 
   dialog = (allText, options) => {
+    if (mapOpen) {
+      mapOpen = false
+      updateHud()
+    }
     dialogOpen = true
     clearMovementInput()
     choice = options?.choice ?? null
@@ -1035,6 +1641,13 @@ function startRenderer() {
   }
 
   function mapScene(elapsed: number) {
+    for (const action of actions) {
+      if (action === 'map:down') {
+        openWorldMap()
+        return
+      }
+    }
+
     now += elapsed
     while (tickNow + tickTime <= now) {
       tickNow += tickTime
@@ -1052,27 +1665,40 @@ function startRenderer() {
 
     for (const entity of area.entities) {
       if (entity.paint) {
-        const x1 = Math.floor(entity.x)
-        const x2 = Math.ceil(entity.x)
-        const y1 = Math.floor(entity.y)
-        const y2 = Math.ceil(entity.y)
-        for (let x = x1; x <= x2; x++) {
-          for (let y = y1; y <= y2; y++) {
-            const cell = area.cellAt(x, y)
-            if (cell) cell.dirty = true
-          }
-        }
+        markEntityBoundsDirty(entity)
         entity.draw?.(now)
+        markEntityBoundsDirty(entity)
       }
     }
     if (camera.follow !== null) {
-      if (camera.x !== camera.follow.x || camera.y !== camera.follow.y + 0.5) {
-        camera.x = camera.follow.x
-        camera.y = camera.follow.y + 0.5
+      const clamped = clampCamera(
+        camera.follow.x,
+        camera.follow.y + 0.5,
+        camera.width,
+        camera.height,
+        area.width,
+        area.height,
+      )
+      if (camera.x !== clamped.x || camera.y !== clamped.y) {
+        camera.x = clamped.x
+        camera.y = clamped.y
         dirty = true
       }
     }
+
+    if (regionBannerTimer > 0) {
+      regionBannerTimer = Math.max(0, regionBannerTimer - elapsed)
+      bannerDirty = true
+      dirty = true
+    } else if (bannerDirty) {
+      bannerDirty = false
+      dirty = true
+    }
+
     paintMap()
+    if (regionBannerTimer > 0) {
+      paintRegionBanner()
+    }
   }
 
   let previousFrame: number | undefined
@@ -1085,29 +1711,66 @@ function startRenderer() {
   requestAnimationFrame(frame)
 }
 
+function initHud() {
+  const hud = required(document.querySelector<HTMLElement>('#hud'), 'HUD bar')
+  const mapBtn = required(document.querySelector<HTMLButtonElement>('#hud-map'), 'map button')
+  const muteBtn = required(document.querySelector<HTMLButtonElement>('#hud-mute'), 'mute button')
+  mapBtn.addEventListener('click', () => {
+    unlockAudio()
+    toggleWorldMap()
+  })
+  muteBtn.addEventListener('click', () => {
+    const nextMuted = !isMuted()
+    setMuted(nextMuted)
+    if (!nextMuted) {
+      unlockAudio()
+      playSfx('move')
+    }
+    updateHud()
+  })
+  updateHud()
+  hud.hidden = false
+}
+
 function init() {
   const groundSprites = {
     grass: makeSprite('grass', now),
     clearing: makeSprite('clearing', now),
     rough: makeSprite('rough', now),
+    forest: makeSprite('forest', now),
+    trail: makeSprite('trail', now),
+    bridge: makeSprite('bridge', now),
   }
   area = new Area([makeSprite('forest', now)], [groundSprites.rough, makeSprite('rock', now)])
   area.width = AREA_WIDTH
   area.height = AREA_HEIGHT
 
   for (const spec of generateMapLayout()) {
-    const cell = new Cell([groundSprites[spec.ground]], [])
+    const baseGround =
+      spec.ground === 'water' ? makeSprite('water', now) : groundSprites[spec.ground]
+    const cell = new Cell([baseGround], [], spec)
     for (const canopy of spec.canopies) {
       cell.olSprites.push(makeSprite(`${canopy}_canopy`, now))
     }
-    if (spec.encounter) {
-      cell.bgSprites.push(makeSprite(spec.encounter.sprite, now))
+    if (spec.ground === 'water') {
       cell.passable = false
-      cell.entity = new Billboard(spec.encounter.text)
+    } else if (spec.prop) {
+      if (spec.prop.kind === 'berry_bush') {
+        cell.entity = new BerryBush(cell, spec.prop.text)
+      } else {
+        cell.bgSprites.push(makeSprite(spec.prop.kind, now))
+        cell.passable = false
+        cell.entity = new Billboard(spec.prop.text)
+      }
     } else if (spec.cuttableTree) {
       cell.entity = new CuttableTree(cell)
+    } else if (spec.rock) {
+      cell.bgSprites.push(makeSprite('rock', now))
+      cell.passable = false
     } else {
-      if (spec.plant) {
+      if (spec.wildflowers) {
+        cell.bgSprites.push(makeSprite('wildflowers', now))
+      } else if (spec.plant) {
         cell.bgSprites.push(makeSprite('plant', now))
       }
       if (spec.treeRoots) {
@@ -1121,6 +1784,7 @@ function init() {
   area.cells.forEach((cell) => cell.init())
   area.init()
   startRenderer()
+  initHud()
   initTouchControls()
   addEventListener('keydown', keyDown)
   addEventListener('keyup', keyUp)
@@ -1131,20 +1795,30 @@ function init() {
 }
 
 function keyDown(e: KeyboardEvent) {
+  if (e.key === 'Shift') {
+    sprinting = true
+    return
+  }
   if (e.ctrlKey || e.altKey || e.metaKey) return
   if (e.target instanceof HTMLButtonElement && (e.key === 'Enter' || e.key === ' ')) return
+  sprinting = e.shiftKey
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key
   const name = bindings.get(k)
   if (name) {
     unlockAudio()
     e.preventDefault()
     if (e.repeat) return
-    if (isDirection(name) && !dialogOpen) holdDirection(k, name)
+    if (isDirection(name) && !dialogOpen && !mapOpen) holdDirection(k, name)
     actions.push(`${name}:down`)
   }
 }
 
 function keyUp(e: KeyboardEvent) {
+  if (e.key === 'Shift') {
+    sprinting = false
+    return
+  }
+  sprinting = e.shiftKey
   releaseDirection(e.key.length === 1 ? e.key.toLowerCase() : e.key)
 }
 
@@ -1182,7 +1856,7 @@ function initTouchControls() {
         } catch {
           // Synthetic or unsupported pointer events may reject capture.
         }
-        if (!dialogOpen) {
+        if (!dialogOpen && !mapOpen) {
           holdDirection(`pointer-${event.pointerId}`, direction)
         }
         actions.push(`${direction}:step`)
@@ -1214,6 +1888,7 @@ function initTouchControls() {
 function clearMovementInput() {
   pressedDirections.clear()
   held.clear()
+  sprinting = false
   if (camera.follow) camera.follow.queuedTouchStep = null
 }
 

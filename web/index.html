@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta
       name="description"
-      content="Explore a randomly generated map, meet Figures, and cut small trees in this Canvas 2D tech demo."
+      content="Explore a multi-region pixel-art world, meet wandering Figures, forage berries, and cut saplings in this Canvas 2D tech demo."
     />
     <meta name="theme-color" content="#151913" />
     <title>Nuzlike</title>
@@ -14,12 +14,21 @@
   </head>
   <body>
     <main>
+      <header id="hud" aria-label="Exploration status" hidden>
+        <span id="hud-region">Rowan's Clearing</span>
+        <div class="hud-stats">
+          <span id="hud-figures">Figures 0/5</span>
+          <span id="hud-berries">Berries 0/6</span>
+          <button type="button" id="hud-map" aria-pressed="false">Map</button>
+          <button type="button" id="hud-mute" aria-pressed="false">Sound</button>
+        </div>
+      </header>
       <canvas aria-label="Nuzlike game map" aria-describedby="controls"
         >Nuzlike requires Canvas 2D support.</canvas
       >
       <p id="controls">
-        <kbd>WASD</kbd> or <kbd>↑↓←→</kbd> Move · <kbd>E</kbd> or <kbd>Enter</kbd> Interact ·
-        <kbd>Esc</kbd> Close dialog
+        <kbd>WASD</kbd> or <kbd>↑↓←→</kbd> Move (<kbd>Shift</kbd> Jog) · <kbd>E</kbd> or
+        <kbd>Enter</kbd> Interact · <kbd>M</kbd> Map · <kbd>Esc</kbd> Back
       </p>
       <div id="touch-controls" role="group" aria-label="Touch controls" hidden>
         <div class="direction-pad" role="group" aria-label="Movement and dialog selection">
