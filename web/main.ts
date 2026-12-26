@@ -502,11 +502,11 @@ function updateHud() {
   if (figuresEl)
     figuresEl.textContent = `Figures ${discoveredSpecies.size}/${FIGURE_SPECIES_LIST.length}`
   if (berriesEl) berriesEl.textContent = `Berries ${berriesPicked}/${TOTAL_BERRY_BUSHES}`
-  if (mapBtn) mapBtn.setAttribute('aria-pressed', String(mapOpen))
-  if (muteBtn) {
-    muteBtn.setAttribute('aria-pressed', String(isMuted()))
-    muteBtn.textContent = isMuted() ? 'Muted' : 'Sound'
+  if (mapBtn) {
+    mapBtn.setAttribute('aria-pressed', String(mapOpen))
+    mapBtn.disabled = dialogOpen
   }
+  if (muteBtn) muteBtn.setAttribute('aria-pressed', String(isMuted()))
 }
 
 class Player implements Entity {
@@ -620,6 +620,7 @@ class Player implements Entity {
       } else {
         playerActions.get(action)?.(this, t)
       }
+      if (dialogOpen) return
     }
     if (this.moving && this.sprites[0].progress(t) >= (this.step ? 1 : 0.5)) {
       const prevCell = area.cellAt(this.cx, this.cy)
@@ -862,7 +863,7 @@ class BerryBush extends Interactable {
 
   interact() {
     if (this.picked) {
-      dialog('The berry bush has already been picked clean. Fresh berries will ripen later.')
+      dialog('The berry bush has already been picked clean.')
       return
     }
     dialog(this.text, {
@@ -972,7 +973,7 @@ const camera = {
 
 const actions: string[] = []
 const held = new Map<Direction, number>()
-const pressedDirections = new Map<string, Direction>()
+const pressedDirections = new Map<string, { direction: Direction; pressedAt: number }>()
 const bindings = map<string>({
   w: 'up',
   a: 'left',
@@ -1002,8 +1003,11 @@ interface DialogOptions {
 let dialog: (text: string, options?: DialogOptions) => void
 let toggleWorldMap: () => void = () => {}
 
-function announceStatus(message: string) {
-  const region = document.querySelector<HTMLElement>('#dialog-status')
+function announceStatus(
+  message: string,
+  target: 'dialog-status' | 'choice-status' = 'dialog-status',
+) {
+  const region = document.getElementById(target)
   if (!region || region.textContent === message) return
   region.textContent = message
 }
@@ -1035,8 +1039,7 @@ function markEntityBoundsDirty(entity: Entity) {
   }
 }
 
-function startRenderer() {
-  const canvas = required(document.querySelector('canvas'), 'game canvas')
+function startRenderer(canvas: HTMLCanvasElement) {
   canvas.width = camera.width * tileSize
   canvas.height = camera.height * tileSize
   const ctx = required(canvas.getContext('2d'), '2D canvas context')
@@ -1047,6 +1050,7 @@ function startRenderer() {
   const pageLines = 3
   const textDelay = 7
   const blabDelay = 100
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 
   let render: (elapsed: number) => void = mapScene
   let lines: string[] = []
@@ -1061,6 +1065,7 @@ function startRenderer() {
   let blabElapsed = blabDelay
   let animating = true
   let mapOverlayElapsed = 0
+  let mapMarkerBright = true
   let bannerDirty = false
 
   function withPixelSpace(draw: () => void) {
@@ -1170,7 +1175,10 @@ function startRenderer() {
     } else if (choice !== null) {
       selected = 0
       paintChoiceBox()
-      announceStatus(`Selected option: ${choice[selected]}`)
+      announceStatus(
+        `Choices: ${choice.join(', ')}. Selected option: ${choice[selected]}.`,
+        'choice-status',
+      )
     }
   }
 
@@ -1213,7 +1221,7 @@ function startRenderer() {
     withPixelSpace(() => {
       const w = canvas.width
       const h = canvas.height
-      ctx.fillStyle = 'rgba(21, 25, 19, 0.9)'
+      ctx.fillStyle = '#151913'
       ctx.fillRect(0, 0, w, h)
 
       const cellPx = Math.floor(Math.min((w * 0.82) / area.width, (h * 0.72) / area.height))
@@ -1327,12 +1335,11 @@ function startRenderer() {
       // Pulsing player marker
       const player = camera.follow
       if (player) {
-        const pulse = Math.sin(mapOverlayElapsed / 220) > -0.2
         const px = originX + Math.round(player.x * cellPx)
         const py = originY + Math.round(player.y * cellPx)
         ctx.fillStyle = '#20352f'
         ctx.fillRect(px - 2, py - 2, cellPx + 4, cellPx + 4)
-        ctx.fillStyle = pulse ? '#ffffff' : '#f1d398'
+        ctx.fillStyle = mapMarkerBright ? '#ffffff' : '#f1d398'
         ctx.fillRect(px, py, cellPx, cellPx)
       }
 
@@ -1363,7 +1370,6 @@ function startRenderer() {
   }
 
   function mapOverlayScene(elapsed: number) {
-    mapOverlayElapsed += elapsed
     for (const action of actions) {
       if (action === 'map:down' || action === 'back:down' || action === 'interact:down') {
         closeWorldMap()
@@ -1371,13 +1377,21 @@ function startRenderer() {
       }
     }
     actions.length = 0
-    paintWorldMap()
+
+    // The world is paused while the map is open. Only the marker changes.
+    mapOverlayElapsed += elapsed
+    const markerBright = reducedMotion.matches || Math.sin(mapOverlayElapsed / 220) > -0.2
+    if (markerBright !== mapMarkerBright) {
+      mapMarkerBright = markerBright
+      paintWorldMap()
+    }
   }
 
   function openWorldMap() {
     if (dialogOpen || mapOpen) return
     mapOpen = true
     mapOverlayElapsed = 0
+    mapMarkerBright = true
     clearMovementInput()
     actions.length = 0
     render = mapOverlayScene
@@ -1437,12 +1451,12 @@ function startRenderer() {
         if (actions[i] === 'up:down' || actions[i] === 'up:step') {
           selected = (selected + choice.length - 1) % choice.length
           paintChoiceBox()
-          announceStatus(`Selected option: ${choice[selected]}`)
+          announceStatus(`Selected option: ${choice[selected]}.`, 'choice-status')
           playSfx('move')
         } else if (actions[i] === 'down:down' || actions[i] === 'down:step') {
           selected = (selected + 1) % choice.length
           paintChoiceBox()
-          announceStatus(`Selected option: ${choice[selected]}`)
+          announceStatus(`Selected option: ${choice[selected]}.`, 'choice-status')
           playSfx('move')
         }
       }
@@ -1500,6 +1514,8 @@ function startRenderer() {
     dirty = true
     actions.length = 0
     announceStatus('')
+    announceStatus('', 'choice-status')
+    updateHud()
     dialogCallback?.(selection)
     playSfx(selection < 0 ? 'back' : 'pick')
   }
@@ -1520,9 +1536,9 @@ function startRenderer() {
   dialog = (allText, options) => {
     if (mapOpen) {
       mapOpen = false
-      updateHud()
     }
     dialogOpen = true
+    updateHud()
     clearMovementInput()
     choice = options?.choice ?? null
     dialogCallback = options?.callback
@@ -1711,15 +1727,17 @@ function startRenderer() {
   requestAnimationFrame(frame)
 }
 
-function initHud() {
+function initHud(canvas: HTMLCanvasElement) {
   const hud = required(document.querySelector<HTMLElement>('#hud'), 'HUD bar')
   const mapBtn = required(document.querySelector<HTMLButtonElement>('#hud-map'), 'map button')
   const muteBtn = required(document.querySelector<HTMLButtonElement>('#hud-mute'), 'mute button')
-  mapBtn.addEventListener('click', () => {
+  mapBtn.addEventListener('click', (event) => {
+    if (event.detail > 0) canvas.focus({ preventScroll: true })
     unlockAudio()
     toggleWorldMap()
   })
-  muteBtn.addEventListener('click', () => {
+  muteBtn.addEventListener('click', (event) => {
+    if (event.detail > 0) canvas.focus({ preventScroll: true })
     const nextMuted = !isMuted()
     setMuted(nextMuted)
     if (!nextMuted) {
@@ -1733,6 +1751,7 @@ function initHud() {
 }
 
 function init() {
+  const canvas = required(document.querySelector('canvas'), 'game canvas')
   const groundSprites = {
     grass: makeSprite('grass', now),
     clearing: makeSprite('clearing', now),
@@ -1783,9 +1802,9 @@ function init() {
 
   area.cells.forEach((cell) => cell.init())
   area.init()
-  startRenderer()
-  initHud()
-  initTouchControls()
+  startRenderer(canvas)
+  initHud(canvas)
+  initTouchControls(canvas)
   addEventListener('keydown', keyDown)
   addEventListener('keyup', keyUp)
   addEventListener('blur', clearInput)
@@ -1805,9 +1824,9 @@ function keyDown(e: KeyboardEvent) {
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key
   const name = bindings.get(k)
   if (name) {
-    unlockAudio()
     e.preventDefault()
     if (e.repeat) return
+    unlockAudio()
     if (isDirection(name) && !dialogOpen && !mapOpen) holdDirection(k, name)
     actions.push(`${name}:down`)
   }
@@ -1823,27 +1842,35 @@ function keyUp(e: KeyboardEvent) {
 }
 
 function holdDirection(key: string, direction: Direction) {
-  pressedDirections.set(key, direction)
+  pressedDirections.delete(key)
+  pressedDirections.set(key, { direction, pressedAt: now })
   // Map order gives the most recently pressed direction priority.
   held.delete(direction)
   held.set(direction, now)
 }
 
 function releaseDirection(key: string) {
-  const direction = pressedDirections.get(key)
-  pressedDirections.delete(key)
-  if (direction && !Array.from(pressedDirections.values()).includes(direction)) {
+  if (!pressedDirections.delete(key)) return
+  // Releasing a second binding can expose an older press of the same direction.
+  held.clear()
+  for (const { direction, pressedAt } of pressedDirections.values()) {
     held.delete(direction)
+    held.set(direction, pressedAt)
   }
 }
 
-function initTouchControls() {
+function initTouchControls(canvas: HTMLCanvasElement) {
   const controls = required(
     document.querySelector<HTMLElement>('#touch-controls'),
     'touch controls',
   )
   controls.addEventListener('contextmenu', (event) => {
     event.preventDefault()
+  })
+  controls.addEventListener('click', (event) => {
+    if (event.detail > 0 && event.target instanceof HTMLButtonElement) {
+      canvas.focus({ preventScroll: true })
+    }
   })
   for (const button of controls.querySelectorAll<HTMLButtonElement>('button')) {
     const direction = button.dataset.direction

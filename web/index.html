@@ -20,10 +20,10 @@
           <span id="hud-figures">Figures 0/5</span>
           <span id="hud-berries">Berries 0/6</span>
           <button type="button" id="hud-map" aria-pressed="false">Map</button>
-          <button type="button" id="hud-mute" aria-pressed="false">Sound</button>
+          <button type="button" id="hud-mute" aria-pressed="false">Mute</button>
         </div>
       </header>
-      <canvas aria-label="Nuzlike game map" aria-describedby="controls"
+      <canvas tabindex="-1" aria-label="Nuzlike game map" aria-describedby="controls"
         >Nuzlike requires Canvas 2D support.</canvas
       >
       <p id="controls">
@@ -43,6 +43,7 @@
         </div>
       </div>
       <p id="dialog-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
+      <p id="choice-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
       <p id="load-error" role="alert" hidden>
         Nuzlike could not load. Reload the page to try again.
       </p>
